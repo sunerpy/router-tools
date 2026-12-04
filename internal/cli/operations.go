@@ -457,6 +457,16 @@ func operationStatus(report any) string {
 	}
 }
 
+// renderWarnings prints a report's warnings, which the use case already redacted.
+func renderWarnings(writer io.Writer, warnings []string) error {
+	for _, warning := range warnings {
+		if _, err := fmt.Fprintf(writer, "Warning: %s\n", warning); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func renderOperationHuman(writer io.Writer, report any) error {
 	switch value := report.(type) {
 	case app.EnableReport:
@@ -470,6 +480,9 @@ func renderOperationHuman(writer io.Writer, report any) error {
 					return err
 				}
 			}
+		}
+		if err := renderWarnings(writer, value.Warnings); err != nil {
+			return err
 		}
 		if err := renderCredentialNotes(writer, value.Credentials); err != nil {
 			return err

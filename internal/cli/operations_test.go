@@ -80,6 +80,23 @@ func (s *fakeAllService) DeepPersist(_ context.Context, request app.DeepRequest,
 	return s.deepReport, s.operationErr
 }
 
+// The human output prints every report warning, such as the step whose answer was lost before SSH was verified.
+func TestEnableOutputPrintsWarnings(t *testing.T) {
+	t.Parallel()
+
+	service := &fakeAllService{}
+	service.enableReport = app.EnableReport{Status: app.StatusSucceeded, SSHVerified: true, AcceptedSteps: 1, Warnings: []string{
+		"the router did not answer enable step 2 of 3; SSH root login with the new root password was verified afterwards, so later steps were not sent",
+	}}
+	code, stdout, stderr := executeWithInput(t, service, "admin\nroot\n", "--non-interactive", "--yes", "--admin-password-stdin", "--root-password-stdin", "enable")
+	if code != 0 {
+		t.Fatalf("exit = %d, stderr = %s", code, stderr)
+	}
+	if !strings.Contains(stdout, "Warning: the router did not answer enable step 2 of 3;") {
+		t.Fatalf("stdout = %q", stdout)
+	}
+}
+
 func TestEnableReadsTwoPasswordLinesAndConfirmedFlag(t *testing.T) {
 	t.Parallel()
 
