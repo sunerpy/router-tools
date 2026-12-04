@@ -18,7 +18,7 @@
 
 `routerctl` is a Go CLI; the same core drives the Wails desktop app (Router Tools). The first adapter targets **Xiaomi BE6500 Pro (RD08) firmware 1.1.96**.
 
-> **Verification status:** protocol, state-machine, loopback SSH/Telnet, filesystem, and CLI tests run offline; this repository's tests have never contacted a real router, and no feature has passed real-device acceptance yet (see [docs/compatibility.md](../compatibility.md)). Deep persistence in particular is implemented but has **never run on a real device**.
+> **Verification status:** the automated tests run offline and never contact a real router. On 2026-12-04 read-only detection, SSH root verification and a full-partition backup passed real-device acceptance on one RD08 1.1.96; writes such as enabling SSH, soft persistence and reboot verification have not (see [docs/compatibility.md](../compatibility.md)). Deep persistence is implemented but has **never run on a real device**.
 
 ## Features
 
