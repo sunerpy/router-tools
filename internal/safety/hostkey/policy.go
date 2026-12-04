@@ -106,11 +106,21 @@ func (p Policy) Callback(_ context.Context) (ssh.HostKeyCallback, error) {
 			for _, stored := range keyError.Want {
 				previous = append(previous, ssh.FingerprintSHA256(stored.Key))
 			}
-			prompt := Prompt{Address: hostname, Algorithm: key.Type(), Fingerprint: fingerprint, Previous: previous}
-			if p.ConfirmChange == nil || !p.ConfirmChange(prompt) {
+			if p.ConfirmChange == nil {
 				return changedKey(previous, fingerprint, "refusing to replace the stored key")
 			}
-			if err := replaceKeys(p.KnownHostsPath, host, keyError.Want, key); err != nil {
+			// Nobody is asked a question whose yes could not be carried out.
+			if !replaceable(p.KnownHostsPath, host, keyError.Want) {
+				return changedKey(previous, fingerprint, "its known_hosts entry was not written by this tool; edit known_hosts to replace it")
+			}
+			prompt := Prompt{Address: hostname, Algorithm: key.Type(), Fingerprint: fingerprint, Previous: previous}
+			if !p.ConfirmChange(prompt) {
+				return changedKey(previous, fingerprint, "refusing to replace the stored key")
+			}
+			if err := replaceKey(p.KnownHostsPath, hostname, remote, host, keyError.Want, key); err != nil {
+				if errors.Is(err, errStillTrusted) {
+					return changedKey(previous, fingerprint, "known_hosts would still trust a stored key; edit known_hosts to replace it")
+				}
 				return err
 			}
 			remember()
@@ -137,46 +147,68 @@ func changedKey(previous []string, presented, action string) error {
 		"SSH host key changed (stored %s, presented %s); %s", strings.Join(previous, ", "), presented, action)}
 }
 
-// replaceKeys rewrites known_hosts without the stale lines of host and with the new key. It only removes lines
-// this tool writes (the plain host, then the key); any other matching line is left for the person to edit.
-func replaceKeys(path, host string, stale []knownhosts.KnownKey, key ssh.PublicKey) error {
+// replaceable reports whether every stored entry that matched host is a line this tool writes: the plain
+// normalized host, then the key. A hashed name, several hosts, a pattern or a marker line is left to the person,
+// because removing it would keep an old key trusted or drop another host's entry.
+func replaceable(path, host string, stale []knownhosts.KnownKey) bool {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	lines := strings.SplitAfter(string(data), "\n")
+	for _, known := range stale {
+		if known.Filename != path || known.Line < 1 || known.Line > len(lines) {
+			return false
+		}
+		fields := strings.Fields(lines[known.Line-1])
+		if len(fields) < 3 || fields[0] != host || fields[1] != known.Key.Type() {
+			return false
+		}
+	}
+	return true
+}
+
+var errStillTrusted = errors.New("known_hosts still trusts a replaced key")
+
+// replaceKey reads known_hosts again after the person's answer (another process may have added lines while the
+// question was open), drops every plain line of host, appends the new key, and renames the result into place only
+// after knownhosts itself trusts the new key and none of the replaced ones.
+func replaceKey(path, hostname string, remote net.Addr, host string, stale []knownhosts.KnownKey, key ssh.PublicKey) error {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return fmt.Errorf("read known_hosts: %w", err)
 	}
-	lines := strings.SplitAfter(string(data), "\n")
-	drop := make(map[int]bool, len(stale))
-	for _, known := range stale {
-		if known.Filename != path || known.Line < 1 || known.Line > len(lines) {
-			return unmanagedEntry()
-		}
-		fields := strings.Fields(lines[known.Line-1])
-		if len(fields) < 3 || fields[0] != host || fields[1] != known.Key.Type() {
-			return unmanagedEntry()
-		}
-		drop[known.Line-1] = true
-	}
 	var content strings.Builder
-	for index, line := range lines {
-		if !drop[index] {
-			content.WriteString(line)
+	for _, line := range strings.SplitAfter(string(data), "\n") {
+		if fields := strings.Fields(line); len(fields) >= 2 && fields[0] == host {
+			continue
 		}
+		content.WriteString(line)
 	}
 	if content.Len() > 0 && !strings.HasSuffix(content.String(), "\n") {
 		content.WriteString("\n")
 	}
 	content.WriteString(knownhosts.Line([]string{host}, key) + "\n")
-	return writeAtomically(path, []byte(content.String()))
+	return writeAtomically(path, []byte(content.String()), func(candidate string) error {
+		check, err := knownhosts.New(candidate)
+		if err != nil {
+			return fmt.Errorf("check replaced known_hosts: %w", err)
+		}
+		if check(hostname, remote, key) != nil {
+			return errStillTrusted
+		}
+		for _, known := range stale {
+			if check(hostname, remote, known.Key) == nil {
+				return errStillTrusted
+			}
+		}
+		return nil
+	})
 }
 
-func unmanagedEntry() error {
-	return &device.Error{
-		Code:    device.CodeHostKeyMismatch,
-		Message: "SSH host key changed and its known_hosts entry was not written by this tool; edit known_hosts to replace it",
-	}
-}
-
-func writeAtomically(path string, data []byte) error {
+// writeAtomically writes data to a 0600 temporary file next to path, lets check inspect it, and renames it into
+// place only when check returns nil.
+func writeAtomically(path string, data []byte, check func(string) error) error {
 	temp, err := os.CreateTemp(filepath.Dir(path), ".known_hosts-*")
 	if err != nil {
 		return fmt.Errorf("replace SSH host key: %w", err)
@@ -197,6 +229,9 @@ func writeAtomically(path string, data []byte) error {
 	}
 	if err := temp.Close(); err != nil {
 		return fmt.Errorf("replace SSH host key: %w", err)
+	}
+	if err := check(tempPath); err != nil {
+		return err
 	}
 	if err := os.Rename(tempPath, path); err != nil {
 		return fmt.Errorf("replace SSH host key: %w", err)

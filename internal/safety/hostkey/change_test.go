@@ -157,10 +157,128 @@ func TestPolicyDoesNotRewriteAnEntryItDidNotWrite(t *testing.T) {
 	}
 	err = callback(routerAddress, routerRemote, presented)
 	assertCode(t, err, device.CodeHostKeyMismatch)
-	if !strings.Contains(err.Error(), "edit") {
-		t.Fatalf("error = %v, want a pointer to editing known_hosts", err)
+	if !strings.Contains(err.Error(), "edit known_hosts") || !strings.Contains(err.Error(), ssh.FingerprintSHA256(old)) {
+		t.Fatalf("error = %v, want both fingerprints and a pointer to editing known_hosts", err)
 	}
 	if after, _ := os.ReadFile(path); string(after) != content {
 		t.Fatalf("known_hosts changed:\n%s", after)
+	}
+}
+
+// knownhosts trusts every stored key of a host, so a replacement removes every plain line of the router,
+// duplicates included: no old key stays trusted after the change was confirmed.
+func TestPolicyReplacementRemovesEveryPlainLineOfTheHost(t *testing.T) {
+	t.Parallel()
+
+	first, second, other, presented := testPublicKey(t), testPublicKey(t), testPublicKey(t), testPublicKey(t)
+	path := filepath.Join(t.TempDir(), "known_hosts")
+	host := knownhosts.Normalize(routerAddress)
+	content := knownhosts.Line([]string{host}, first) + "\n" +
+		"# a comment the replacement keeps\n" +
+		knownhosts.Line([]string{knownhosts.Normalize("192.168.31.2:22")}, other) + "\n" +
+		knownhosts.Line([]string{host}, second) + "\n"
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	callback, err := (hostkey.Policy{KnownHostsPath: path, ConfirmChange: func(hostkey.Prompt) bool { return true }}).Callback(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := callback(routerAddress, routerRemote, presented); err != nil {
+		t.Fatalf("confirmed change rejected: %v", err)
+	}
+	want := "# a comment the replacement keeps\n" +
+		knownhosts.Line([]string{knownhosts.Normalize("192.168.31.2:22")}, other) + "\n" +
+		knownhosts.Line([]string{host}, presented) + "\n"
+	if got, _ := os.ReadFile(path); string(got) != want {
+		t.Fatalf("known_hosts =\n%s\nwant\n%s", got, want)
+	}
+	for _, old := range []ssh.PublicKey{first, second} {
+		fresh, err := (hostkey.Policy{KnownHostsPath: path}).Callback(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertCode(t, fresh(routerAddress, routerRemote, old), device.CodeHostKeyMismatch)
+	}
+}
+
+// An entry this tool does not write that still matches the router (a hashed name, a wildcard) would keep an old
+// key trusted or would have to be rewritten for other hosts too: the replacement stops and changes nothing.
+func TestPolicyRefusesToReplaceWhenAnotherEntryMatchesTheHost(t *testing.T) {
+	t.Parallel()
+
+	for name, line := range map[string]func(ssh.PublicKey) string{
+		"hashed host": func(key ssh.PublicKey) string {
+			return knownhosts.HashHostname(knownhosts.Normalize(routerAddress)) + " " + strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key)))
+		},
+		"wildcard pattern": func(key ssh.PublicKey) string { return knownhosts.Line([]string{"192.168.31.*"}, key) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			old, presented := testPublicKey(t), testPublicKey(t)
+			path := filepath.Join(t.TempDir(), "known_hosts")
+			content := line(old) + "\n"
+			if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			asked := 0
+			callback, err := (hostkey.Policy{KnownHostsPath: path, ConfirmChange: func(hostkey.Prompt) bool {
+				asked++
+				return true
+			}}).Callback(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = callback(routerAddress, routerRemote, presented)
+			assertCode(t, err, device.CodeHostKeyMismatch)
+			// Nobody is asked a question whose yes could not be carried out.
+			if !strings.Contains(err.Error(), "edit known_hosts") || asked != 0 ||
+				!strings.Contains(err.Error(), ssh.FingerprintSHA256(old)) || !strings.Contains(err.Error(), ssh.FingerprintSHA256(presented)) {
+				t.Fatalf("error = %v, asked = %d", err, asked)
+			}
+			if got, _ := os.ReadFile(path); string(got) != content {
+				t.Fatalf("known_hosts changed:\n%s", got)
+			}
+		})
+	}
+}
+
+// Another process may add an entry while the question is open. The file is read again after the answer, and the
+// result is checked with knownhosts before it replaces the file: an old key that would stay trusted stops it.
+func TestPolicyChecksTheReplacementAgainstEntriesAddedMeanwhile(t *testing.T) {
+	t.Parallel()
+
+	old, presented := testPublicKey(t), testPublicKey(t)
+	path := filepath.Join(t.TempDir(), "known_hosts")
+	if err := os.WriteFile(path, []byte(knownhosts.Line([]string{knownhosts.Normalize(routerAddress)}, old)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var meanwhile string
+	callback, err := (hostkey.Policy{KnownHostsPath: path, ConfirmChange: func(hostkey.Prompt) bool {
+		hashed := knownhosts.HashHostname(knownhosts.Normalize(routerAddress)) + " " + strings.TrimSpace(string(ssh.MarshalAuthorizedKey(old))) + "\n"
+		file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+		if err != nil {
+			t.Error(err)
+			return true
+		}
+		_, _ = file.WriteString(hashed)
+		_ = file.Close()
+		data, _ := os.ReadFile(path)
+		meanwhile = string(data)
+		return true
+	}}).Callback(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = callback(routerAddress, routerRemote, presented)
+	assertCode(t, err, device.CodeHostKeyMismatch)
+	if !strings.Contains(err.Error(), "would still trust a stored key") {
+		t.Fatalf("error = %v", err)
+	}
+	if got, _ := os.ReadFile(path); string(got) != meanwhile {
+		t.Fatalf("known_hosts =\n%s\nwant the file as the other process left it\n%s", got, meanwhile)
+	}
+	if matches, _ := filepath.Glob(filepath.Join(filepath.Dir(path), ".known_hosts-*")); len(matches) != 0 {
+		t.Fatalf("temporary files left: %v", matches)
 	}
 }

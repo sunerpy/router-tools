@@ -22,7 +22,7 @@
 
 ## Features
 
-- **Exact models and firmware only**: writes are open only to registered model + firmware pairs; unknown devices and unknown firmware are refused; an unknown SSH host key is accepted only after you confirm it, and a changed host key is always refused. `routerctl profiles` lists the supported devices.
+- **Exact models and firmware only**: writes are open only to registered model + firmware pairs; unknown devices and unknown firmware are refused; an unknown SSH host key is accepted only after you confirm it, and a changed host key is refused unless you compare both fingerprints and confirm the replacement in the CLI or the desktop app. `routerctl profiles` lists the supported devices.
 - **Guided flow**: `routerctl setup` and the desktop 向导 page first run a read-only check, plan only the missing steps (enable SSH, back up every partition, soft persistence, optional reboot verification), list every write in one confirmation, and stop at the first step that does not succeed.
 - **Record before writing**: one operation lock per router; each change is recorded before its first write. After a partial, unknown, or interrupted change, or a failure after a write may have been submitted, every further change is refused until you check the router and run `routerctl recovery ack`.
 - **Backup and verification**: streaming MTD backups with local integrity checks; `backup verify --online` also compares device identity and the full partition layout, and confirms the router has not rebooted since the backup (unchanged `boot_id`).
@@ -137,7 +137,7 @@ Per-host setup, approvals, and timeouts are in [docs/agents.md](../agents.md); t
 - The CLI never takes passwords as arguments or environment variables: use a hidden prompt or pipe exactly the required lines on stdin. Saving passwords is opt-in; read the threat model in [RISKS.md](../../RISKS.md#saved-passwords).
 - Over MCP, an agent can pass passwords as tool arguments; they stay in the agent host's conversation history and go to its model provider. Prefer letting the agent use saved passwords (`use_saved_password`); see [RISKS.md](../../RISKS.md#agent-access-mcp).
 - An open port is not authentication: SSH success requires password authentication and `id -u == 0`.
-- An unknown SSH host key is refused unless you pin its fingerprint with `--host-key-sha256`, pass `--accept-new-host-key`, or confirm it in the desktop app; a changed host key is always refused, and a mismatch never falls back to Telnet.
+- An unknown SSH host key is refused unless you pin its fingerprint with `--host-key-sha256`, pass `--accept-new-host-key`, or confirm it in the desktop app; a changed host key is refused with both fingerprints unless you confirm the replacement in the interactive CLI or the desktop app (flags, MCP and deep persistence never replace it), and a mismatch never falls back to Telnet.
 - `--yes` confirms ordinary changes only and has no effect on deep persistence. Deep persistence requires `--allow-telnet`, a verified backup of the current boot, and the profile's acknowledgement phrase (`RD08-DEEP` for RD08 1.1.96); a deep write timeout is recorded as `unknown` and never retried, and an existing deep-persistence journal blocks running `deep-persist` again.
 - There is no automatic restore, automatic rescue, generic remote shell, or scripted profile.
 
