@@ -50,7 +50,7 @@ Every device write is guarded by a write-ahead outcome record (`internal/state`,
 - Backup: identity/profile → `/proc/mtd` parse → free-space check → bounded independent SSH streams → exact length/hash → atomic local files → offline verification.
 - Deep: local backup → online identity/layout/boot → tool/crash checks → journaled crash write → three independently verified reboot transitions and flag checks → soft reinstall → independent final SSH.
 
-A remote write timeout is `unknown`. Accepted writes followed by failure are at least `partial`. Cleanup errors are secondary and never overwrite the primary error.
+A remote write timeout is `unknown`, unless the use case's own read-only check then shows the intended state: enable never resends the command, but it still removes its rules and checks SSH, and a verified root login with the new password plus complete cleanup is success. Accepted writes followed by failure are at least `partial`. Cleanup errors are secondary and never overwrite the primary error.
 
 ## Guided flow
 

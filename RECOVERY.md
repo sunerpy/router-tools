@@ -8,7 +8,7 @@ There is deliberately no automatic `resume`, `restore`, or one-click rescue comm
 2. Read the report status:
    - `failed`: the operation stopped with an error. It may still have written: soft install, soft removal and reboot verification also report `failed` after a write, and their reports carry `write_started`; enable reports carry `accepted_steps` and `attempted_macs`. When a write may have happened, the recovery record blocks further changes.
    - `partial`: at least one write or cleanup stage occurred.
-   - `unknown`: a write may have been submitted but its result was lost.
+   - `unknown`: a write may have been submitted but its result was lost. Enable reports it only when its own SSH check afterwards could not confirm root login with the new password; when that check passes and the rules were removed, the run succeeds instead.
 3. Check SSH independently with the current root credentials and pinned host key.
 4. For enable failures, inspect all `attempted_macs` and `cleanup` entries. Remove remaining temporary rules through the router Web UI only after confirming their exact values.
 5. Do not change NVRAM or Telnet settings automatically; their previous values are unknown and they may be needed for diagnosis.

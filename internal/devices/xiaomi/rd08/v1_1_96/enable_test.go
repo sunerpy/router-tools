@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -106,13 +107,118 @@ func TestEnableSSHDoesNotRetryUnknownAdd(t *testing.T) {
 	t.Parallel()
 
 	web := &fakeWebSession{failAddAt: 0, addErr: &device.Error{Code: device.CodeRemoteResultUnknown}, deleteErrAt: -1}
-	prober, _ := newEnableTestProber(web, false)
+	prober, calls := newEnableTestProber(web, false)
+	unreachableSSH(prober, calls)
 	password, _ := secret.NewPassword("admin")
 	rootPassword, _ := secret.NewPassword("root")
 	result, err := prober.EnableSSH(t.Context(), device.DefaultTarget(), password, rootPassword, hostkey.Policy{})
 	assertEnableCode(t, err, device.CodeRemoteResultUnknown)
 	if web.addCalls != 1 || result.Status != app.StatusUnknown || len(web.deleted) != 1 {
 		t.Fatalf("result = %+v, add calls = %d, deleted = %d", result, web.addCalls, len(web.deleted))
+	}
+}
+
+// A MAC add whose answer was lost (spec §8.2 item 6) is never sent again, but the router may have run it: the run
+// still removes every attempted rule and then checks SSH as after the last command (spec §11.4). A verified root
+// login with the new root password is the success condition, so the run succeeds; steps after the lost answer
+// are not sent.
+func TestEnableSSHVerifiesTheRouterAfterALostAddAnswer(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name     string
+		lostStep int
+	}{
+		{name: "step 2, before the root password command", lostStep: 2},
+		{name: "step 3, the root password command", lostStep: 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			web := &fakeWebSession{failAddAt: tc.lostStep - 1, addErr: lostAddAnswer(), deleteErrAt: -1}
+			prober, calls := newEnableTestProber(web, false)
+			password, _ := secret.NewPassword("admin")
+			rootPassword, _ := secret.NewPassword("root-pass")
+			result, err := prober.EnableSSH(t.Context(), device.DefaultTarget(), password, rootPassword, hostkey.Policy{})
+			if err != nil {
+				t.Fatalf("EnableSSH() error = %v, result = %+v", err, result)
+			}
+			if result.Status != app.StatusSucceeded || !result.SSHVerified || result.Outcome != "" {
+				t.Fatalf("result = %+v", result)
+			}
+			if web.addCalls != tc.lostStep || result.AcceptedSteps != tc.lostStep-1 || len(result.AttemptedMACs) != tc.lostStep {
+				t.Fatalf("add calls = %d, result = %+v; the lost step was sent again or a later step was sent", web.addCalls, result)
+			}
+			if len(web.deleted) != tc.lostStep || len(result.Cleanup) != tc.lostStep || *calls != 2 {
+				t.Fatalf("deleted = %v, cleanup = %+v, SSH dials = %d", web.deleted, result.Cleanup, *calls)
+			}
+			want := fmt.Sprintf("the router did not answer enable step %d of 3", tc.lostStep)
+			lost := 0
+			for _, warning := range result.Warnings {
+				if strings.Contains(warning, want) {
+					lost++
+				}
+			}
+			if lost != 1 {
+				t.Fatalf("warnings = %q, want one containing %q", result.Warnings, want)
+			}
+		})
+	}
+}
+
+// Without a verified root login the lost answer stays the primary error and the run stays unknown, after the
+// same three checks as the normal flow.
+func TestEnableSSHLostAddAnswerWithoutVerifiedLoginStaysUnknown(t *testing.T) {
+	t.Parallel()
+
+	web := &fakeWebSession{failAddAt: 1, addErr: lostAddAnswer(), deleteErrAt: -1}
+	prober, calls := newEnableTestProber(web, false)
+	unreachableSSH(prober, calls)
+	password, _ := secret.NewPassword("admin")
+	rootPassword, _ := secret.NewPassword("root-pass")
+	result, err := prober.EnableSSH(t.Context(), device.DefaultTarget(), password, rootPassword, hostkey.Policy{})
+	assertEnableCode(t, err, device.CodeRemoteResultUnknown)
+	if !strings.Contains(err.Error(), "step 2 of 3") {
+		t.Fatalf("error = %v, want the step whose answer was lost", err)
+	}
+	if result.Status != app.StatusUnknown || result.SSHVerified || web.addCalls != 2 || len(web.deleted) != 2 || *calls != 4 {
+		t.Fatalf("result = %+v, add calls = %d, deleted = %d, SSH dials = %d", result, web.addCalls, len(web.deleted), *calls)
+	}
+}
+
+// A verified login after a lost answer does not hide a rule that could not be removed.
+func TestEnableSSHLostAddAnswerWithCleanupFailureIsPartial(t *testing.T) {
+	t.Parallel()
+
+	web := &fakeWebSession{
+		failAddAt: 2, addErr: lostAddAnswer(),
+		deleteErrAt: 2, deleteErrRepeat: true, deleteErr: &device.Error{Code: device.CodeRemoteResultUnknown},
+	}
+	prober, _ := newEnableTestProber(web, false)
+	password, _ := secret.NewPassword("admin")
+	rootPassword, _ := secret.NewPassword("root-pass")
+	result, err := prober.EnableSSH(t.Context(), device.DefaultTarget(), password, rootPassword, hostkey.Policy{})
+	assertEnableCode(t, err, device.CodeMACCleanupFailed)
+	if result.Status != app.StatusPartial || !result.SSHVerified || len(result.Cleanup) != 3 || result.Cleanup[2].Success {
+		t.Fatalf("result = %+v", result)
+	}
+}
+
+// A run canceled while an add was waiting for its answer stops there: the rules are removed, the SSH checks are
+// skipped (spec §16.5), and the run stays unknown with CANCELED.
+func TestEnableSSHCanceledDuringAnAddSkipsTheChecks(t *testing.T) {
+	t.Parallel()
+
+	web := &cancelingWebSession{fakeWebSession: fakeWebSession{failAddAt: -1, deleteErrAt: -1}, cancelDuringAdd: true}
+	prober, calls := newEnableTestProber(&web.fakeWebSession, false)
+	ctx, cancel := context.WithCancel(t.Context())
+	web.cancel = cancel
+	prober.webLogin = func(context.Context, device.Target, secret.Password) (WebSession, error) { return web, nil }
+	password, _ := secret.NewPassword("admin")
+	rootPassword, _ := secret.NewPassword("root-pass")
+	result, err := prober.EnableSSH(ctx, device.DefaultTarget(), password, rootPassword, hostkey.Policy{})
+	assertEnableCode(t, err, device.CodeCanceled)
+	if result.Status != app.StatusUnknown || web.addCalls != 1 || *calls != 1 || len(result.Cleanup) != 1 || !result.Cleanup[0].Success {
+		t.Fatalf("result = %+v, add calls = %d, SSH dials = %d", result, web.addCalls, *calls)
 	}
 }
 
@@ -228,6 +334,8 @@ type cancelingWebSession struct {
 	fakeWebSession
 	cancel          context.CancelFunc
 	canceledDeletes int
+	// cancelDuringAdd cancels while the first add waits for its answer, which the Web client then reports lost.
+	cancelDuringAdd bool
 }
 
 func (s *cancelingWebSession) AddMACRule(ctx context.Context, mac, command string) error {
@@ -236,6 +344,9 @@ func (s *cancelingWebSession) AddMACRule(ctx context.Context, mac, command strin
 	}
 	err := s.fakeWebSession.AddMACRule(ctx, mac, command)
 	s.cancel()
+	if s.cancelDuringAdd {
+		return device.WrapError(device.CodeRemoteResultUnknown, "MAC add was canceled before the router answered", ctx.Err())
+	}
 	return err
 }
 
@@ -264,6 +375,19 @@ func newEnableTestProber(web *fakeWebSession, already bool) (*Prober, *int) {
 		return &rootFakeShell{uid: "0\n", bootID: "00000000-0000-0000-0000-000000000001\n"}, nil
 	}
 	return prober, calls
+}
+
+// lostAddAnswer is the Web client's error for an add request that got no answer.
+func lostAddAnswer() error {
+	return device.WrapError(device.CodeRemoteResultUnknown, "MAC add got no answer within 20s", context.DeadlineExceeded)
+}
+
+// unreachableSSH makes every SSH dial after the pre-check fail, as when Dropbear did not start.
+func unreachableSSH(prober *Prober, calls *int) {
+	prober.sshDial = func(context.Context, device.Target, secret.Password, hostkey.Policy) (shell.Shell, error) {
+		*calls++
+		return nil, &device.Error{Code: device.CodeSSHUnreachable}
+	}
 }
 
 func assertEnableCode(t *testing.T, err error, want string) {

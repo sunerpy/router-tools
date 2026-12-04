@@ -113,4 +113,7 @@ func TestMACAddNetworkFailureIsUnknownAndNotRetried(t *testing.T) {
 	if strings.Contains(err.Error(), "token") {
 		t.Fatalf("error contains token: %v", err)
 	}
+	if !strings.Contains(err.Error(), "MAC add lost the connection before the router answered") {
+		t.Fatalf("error = %v, want the lost connection named", err)
+	}
 }

@@ -66,9 +66,10 @@ func NewClientWithOptions(rawBaseURL string, options ClientOptions) (*Client, er
 	return &Client{
 		baseURL:      strings.TrimSuffix(rawBaseURL, "/"),
 		nonceFactory: nonceFactory,
+		// No client-wide Timeout: it would cap every request at the shortest limit. Each request takes its own
+		// spec §7.1 limit from doWithTimeout, including the 20 s MAC add and the 8 s MAC delete.
 		http: &http.Client{
-			Timeout: requestTimeout,
-			Jar:     jar,
+			Jar: jar,
 			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 				return http.ErrUseLastResponse
 			},

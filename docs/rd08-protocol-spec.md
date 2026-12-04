@@ -507,7 +507,7 @@ type StructuredError struct {
 2. 使用带 Cookie Jar 的 `http.Client`，在同一会话中保存 Cookie。
 3. 禁止自动跟随重定向；遇到 3xx 按协议错误处理并显示目标路径，不输出敏感 Location 内容。
 4. 连接、请求和读取均受 context 控制。
-5. GET 页面与 `init_info` 总超时 5 秒；登录 POST 5 秒；MAC 添加 20 秒；MAC 删除 8 秒。
+5. GET 页面与 `init_info` 总超时 5 秒；登录 POST 5 秒；MAC 添加 20 秒；MAC 删除 8 秒。每个请求只受自己的时限约束，`http.Client` 不设整体 `Timeout`：两者同时存在时生效的是较短者，会把 MAC 添加和删除也截成 5 秒，路由器还在执行命令时请求就已放弃。
 6. 普通响应体上限 1 MiB，超出即失败。
 7. API 要求 HTTP 状态为 2xx，且 JSON 顶层为对象。
 8. API 的 `code` 同时接受 JSON 数字 `0` 和字符串 `"0"`；其他数字、字符串或缺失均不是成功。
@@ -626,7 +626,7 @@ wan=
 3. MAC 必须匹配 `^[0-9A-F]{2}(:[0-9A-F]{2}){5}$`。
 4. 每次 `enable` 使用三个不同、此前未由本次尝试的 MAC。
 5. HTTP 2xx 且 API `code == 0` 只表示请求被接受，不代表内部命令成功。
-6. 添加请求发生网络超时或断连时不得自动重试，因为命令可能已经执行；结果标为 `unknown`。
+6. 添加请求发生网络超时或断连时不得自动重试，因为命令可能已经执行；后续步骤也不再发送。错误信息写明是哪一步、是超时、取消还是断连，但不引用底层错误（其中的 URL 含 `stok`）。之后按 §11.4 清理并做 SSH 验证：验证通过且清理成功为 `succeeded`，验证不通过为 `unknown`。
 
 ### 8.3 MAC 生成
 
@@ -901,10 +901,11 @@ flowchart TD
     B --> C["发送步骤 3"]
     C --> D["等待 2 秒"]
     D --> E["清理所有已尝试 MAC"]
+    A & B & C -->|添加请求无应答| E
     E --> F["SSH 登录验证，最多 3 次"]
     F -->|root 成功且清理成功| G["succeeded"]
     F -->|root 成功但清理失败| H["partial"]
-    F -->|SSH 验证失败| I["failed / partial / unknown"]
+    F -->|SSH 验证失败| I["partial；有无应答的步骤时为 unknown"]
 ```
 
 具体要求：
@@ -913,9 +914,10 @@ flowchart TD
 2. 无论哪一步失败都执行清理；清理可与最终验证并行是禁止的，保持顺序便于排障。
 3. SSH 验证最多 3 次，每次新建连接，失败间隔 2 秒。
 4. 只接受 SSH 密码登录和 `id -u == 0` 作为成功。
-5. 任一步 API 拒绝时，主错误为 `REMOTE_API_REJECTED`，不能写成「固件一定已修复」。
+5. 任一步 API 拒绝时，主错误为 `REMOTE_API_REJECTED`，不能写成「固件一定已修复」。API 拒绝或其他明确错误后清理即结束，不做 SSH 验证。
 6. 如果步骤已接受但后续失败，状态至少为 `partial`，不能声称设备未改变。
 7. 成功报告包括 `ssh_verified=true` 和清理结果，不包括秘密。
+8. 某一步的添加请求没有应答（§8.2 第 6 条）时，不重发该步，也不发送后续步骤；清理所有已尝试 MAC 后照常做第 3 条的 SSH 验证。成功条件与正常流程相同：新 root 密码能经 SSH 密码登录且 `id -u == 0`，并且清理成功。这时状态为 `succeeded`，报告保留实际的 `accepted_steps`，并用一条 warning 写明没有应答的步骤；root 验证通过但清理失败仍为 `partial`（`MAC_CLEANUP_FAILED`）；验证不通过为 `unknown`，主错误仍是该步的 `REMOTE_RESULT_UNKNOWN`。验证只读，不改变「不得重发写命令」的约束。取消后按 §16.5 跳过验证，状态为 `unknown`，错误码为 `CANCELED`。
 
 ### 11.5 禁止行为
 
