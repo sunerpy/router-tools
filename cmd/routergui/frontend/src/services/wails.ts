@@ -33,7 +33,7 @@ declare global {
       WindowSetSystemDefaultTheme?: () => void;
     };
     __ROUTER_PREVIEW_SCENARIO__?: string;
-    __routerHostKey?: () => void;
+    __routerHostKey?: (options?: { changed?: boolean }) => void;
   }
 }
 
@@ -718,13 +718,16 @@ function createMockAPI(): RouterAPI {
     progressListeners.forEach((listener) => listener(payload));
   let hostKeyListener: ((prompt: HostKeyPrompt) => void) | undefined;
 
-  window.__routerHostKey = () =>
+  window.__routerHostKey = (options) =>
     hostKeyListener?.({
       prompt_id: "preview-host-key",
       operation_id: "preview",
       address: "192.168.31.1:22",
       algorithm: "ssh-ed25519",
       fingerprint: "SHA256:previewOnlyDoNotUseOnRealDevice",
+      ...(options?.changed
+        ? { previous_fingerprints: ["SHA256:previewStoredKeyDoNotUseOnRealDevice"] }
+        : {}),
     });
 
   async function run(operation: string, request: OperationRequest): Promise<any> {

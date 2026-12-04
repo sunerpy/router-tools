@@ -141,10 +141,14 @@ func (s *Service) DeepPersist(ctx context.Context, request DeepRequest, events E
 	operationObservation := probe.Observation
 	operationObservation.Hardware = backupIdentity(probe.Observation, report.Profile).Hardware
 	emit("deep", "running")
+	// Spec §9.3 item 7: a changed key between the reboots stops the run for a person to check; it is never
+	// offered for replacement here.
+	policy := request.HostKeyPolicy
+	policy.ConfirmChange = nil
 	result, err = persister.DeepPersist(ctx, DeepParams{
 		Target:        request.Target,
 		RootPassword:  request.RootPassword,
-		HostKeyPolicy: request.HostKeyPolicy,
+		HostKeyPolicy: policy,
 		BackupDir:     request.BackupDir,
 		Manifest:      manifest,
 		Observation:   operationObservation,

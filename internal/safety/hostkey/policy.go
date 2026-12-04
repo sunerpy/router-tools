@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"golang.org/x/crypto/ssh"
@@ -22,9 +23,13 @@ type Prompt struct {
 	Address     string
 	Algorithm   string
 	Fingerprint string
+	// Previous holds the SHA-256 fingerprints stored for Address when its key changed; it is empty for an
+	// unknown key.
+	Previous []string
 }
 
-// ConfirmFunc decides whether a previously unknown public key may be stored.
+// ConfirmFunc decides whether a previously unknown public key may be stored, or, for ConfirmChange, whether a
+// changed key may replace the stored ones.
 type ConfirmFunc func(prompt Prompt) bool
 
 // Policy defines fail-closed host-key verification.
@@ -33,6 +38,9 @@ type Policy struct {
 	PinSHA256      string
 	AcceptNew      bool
 	Confirm        ConfirmFunc
+	// ConfirmChange asks a person whether a changed key replaces the stored keys of its address (spec §9.3 item
+	// 2). Without it a changed key is refused; AcceptNew never applies to a changed key.
+	ConfirmChange ConfirmFunc
 }
 
 // Callback prepares known_hosts with restrictive permissions and returns an SSH callback.
@@ -56,9 +64,10 @@ func (p Policy) Callback(_ context.Context) (ssh.HostKeyCallback, error) {
 		return nil, fmt.Errorf("load known_hosts: %w", err)
 	}
 	// knownhosts.New read the file once, but every key exchange on the connection calls the callback again:
-	// remember the keys accepted here, so a rekey neither asks again nor stores a second line.
+	// remember the key verified first, so a rekey neither asks nor stores a line, and any other key later on the
+	// connection is refused (spec §9.3 item 8).
 	var mu sync.Mutex
-	accepted := map[string][]byte{}
+	verified := map[string]ssh.PublicKey{}
 
 	return func(hostname string, remote net.Addr, key ssh.PublicKey) error {
 		fingerprint := ssh.FingerprintSHA256(key)
@@ -68,26 +77,44 @@ func (p Policy) Callback(_ context.Context) (ssh.HostKeyCallback, error) {
 			}
 			return nil
 		}
-		err := trusted(hostname, remote, key)
-		if err == nil {
-			return nil
-		}
 		host := knownhosts.Normalize(hostname)
 		mu.Lock()
-		earlier, known := accepted[host]
+		earlier, seen := verified[host]
 		mu.Unlock()
-		if known {
-			if bytes.Equal(earlier, key.Marshal()) {
+		if seen {
+			if bytes.Equal(earlier.Marshal(), key.Marshal()) {
 				return nil
 			}
-			return &device.Error{Code: device.CodeHostKeyMismatch, Message: "SSH host key changed; refusing to replace the stored key"}
+			return changedKey([]string{ssh.FingerprintSHA256(earlier)}, fingerprint, "refusing a different key on the same connection")
+		}
+		remember := func() {
+			mu.Lock()
+			verified[host] = key
+			mu.Unlock()
+		}
+		err := trusted(hostname, remote, key)
+		if err == nil {
+			remember()
+			return nil
 		}
 		var keyError *knownhosts.KeyError
 		if !errors.As(err, &keyError) {
 			return &device.Error{Code: device.CodeSSHHostKeyRejected, Message: "SSH host key validation failed"}
 		}
 		if len(keyError.Want) != 0 {
-			return &device.Error{Code: device.CodeHostKeyMismatch, Message: "SSH host key changed; refusing to replace the stored key"}
+			previous := make([]string, 0, len(keyError.Want))
+			for _, stored := range keyError.Want {
+				previous = append(previous, ssh.FingerprintSHA256(stored.Key))
+			}
+			prompt := Prompt{Address: hostname, Algorithm: key.Type(), Fingerprint: fingerprint, Previous: previous}
+			if p.ConfirmChange == nil || !p.ConfirmChange(prompt) {
+				return changedKey(previous, fingerprint, "refusing to replace the stored key")
+			}
+			if err := replaceKeys(p.KnownHostsPath, host, keyError.Want, key); err != nil {
+				return err
+			}
+			remember()
+			return nil
 		}
 		allowed := p.AcceptNew
 		if !allowed && p.Confirm != nil {
@@ -99,11 +126,82 @@ func (p Policy) Callback(_ context.Context) (ssh.HostKeyCallback, error) {
 		if err := appendKey(p.KnownHostsPath, hostname, key); err != nil {
 			return fmt.Errorf("store SSH host key: %w", err)
 		}
-		mu.Lock()
-		accepted[host] = key.Marshal()
-		mu.Unlock()
+		remember()
 		return nil
 	}, nil
+}
+
+// changedKey names both fingerprints, which are public, so a person can compare them (spec §9.3 item 2).
+func changedKey(previous []string, presented, action string) error {
+	return &device.Error{Code: device.CodeHostKeyMismatch, Message: fmt.Sprintf(
+		"SSH host key changed (stored %s, presented %s); %s", strings.Join(previous, ", "), presented, action)}
+}
+
+// replaceKeys rewrites known_hosts without the stale lines of host and with the new key. It only removes lines
+// this tool writes (the plain host, then the key); any other matching line is left for the person to edit.
+func replaceKeys(path, host string, stale []knownhosts.KnownKey, key ssh.PublicKey) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("read known_hosts: %w", err)
+	}
+	lines := strings.SplitAfter(string(data), "\n")
+	drop := make(map[int]bool, len(stale))
+	for _, known := range stale {
+		if known.Filename != path || known.Line < 1 || known.Line > len(lines) {
+			return unmanagedEntry()
+		}
+		fields := strings.Fields(lines[known.Line-1])
+		if len(fields) < 3 || fields[0] != host || fields[1] != known.Key.Type() {
+			return unmanagedEntry()
+		}
+		drop[known.Line-1] = true
+	}
+	var content strings.Builder
+	for index, line := range lines {
+		if !drop[index] {
+			content.WriteString(line)
+		}
+	}
+	if content.Len() > 0 && !strings.HasSuffix(content.String(), "\n") {
+		content.WriteString("\n")
+	}
+	content.WriteString(knownhosts.Line([]string{host}, key) + "\n")
+	return writeAtomically(path, []byte(content.String()))
+}
+
+func unmanagedEntry() error {
+	return &device.Error{
+		Code:    device.CodeHostKeyMismatch,
+		Message: "SSH host key changed and its known_hosts entry was not written by this tool; edit known_hosts to replace it",
+	}
+}
+
+func writeAtomically(path string, data []byte) error {
+	temp, err := os.CreateTemp(filepath.Dir(path), ".known_hosts-*")
+	if err != nil {
+		return fmt.Errorf("replace SSH host key: %w", err)
+	}
+	tempPath := temp.Name()
+	defer func() { _ = os.Remove(tempPath) }()
+	if err := temp.Chmod(0o600); err != nil {
+		_ = temp.Close()
+		return fmt.Errorf("replace SSH host key: %w", err)
+	}
+	if _, err := temp.Write(data); err != nil {
+		_ = temp.Close()
+		return fmt.Errorf("replace SSH host key: %w", err)
+	}
+	if err := temp.Sync(); err != nil {
+		_ = temp.Close()
+		return fmt.Errorf("replace SSH host key: %w", err)
+	}
+	if err := temp.Close(); err != nil {
+		return fmt.Errorf("replace SSH host key: %w", err)
+	}
+	if err := os.Rename(tempPath, path); err != nil {
+		return fmt.Errorf("replace SSH host key: %w", err)
+	}
+	return nil
 }
 
 func appendKey(path, hostname string, key ssh.PublicKey) error {

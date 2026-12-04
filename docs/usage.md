@@ -38,6 +38,8 @@ SSH flags:
 --allow-telnet
 ```
 
+A changed host key is refused with `HOST_KEY_MISMATCH`, and the message names the stored and the presented fingerprints. In interactive mode the CLI shows both and replaces the stored key (only lines this tool wrote) after you answer `yes`; `--accept-new-host-key` and `--non-interactive` never replace it, and `--host-key-sha256` pins a key without touching known_hosts. Deep persistence never offers the replacement.
+
 `--allow-telnet` permits plaintext Telnet only where the selected operation supports it. Backup and final SSH evidence never use Telnet.
 
 ## Secret input

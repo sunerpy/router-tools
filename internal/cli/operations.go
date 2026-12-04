@@ -355,8 +355,23 @@ func (o *operationOptions) hostPolicy(cmd *cobra.Command) hostkey.Policy {
 			answer, err := readSecretLine(o.stdin)
 			return err == nil && strings.EqualFold(strings.TrimSpace(answer), "yes")
 		}
+		policy.ConfirmChange = confirmChangedHostKey(cmd.ErrOrStderr(), o.stdin)
 	}
 	return policy
+}
+
+// confirmChangedHostKey asks on the terminal before a changed key replaces the stored one (spec §9.3 item 2).
+// --non-interactive never asks, so the change is refused there; --host-key-sha256 pins a key instead.
+func confirmChangedHostKey(output io.Writer, input io.Reader) hostkey.ConfirmFunc {
+	return func(prompt hostkey.Prompt) bool {
+		_, _ = fmt.Fprintf(output, "WARNING: the SSH host key of %s has changed.\nStored: %s\nPresented: %s %s\n"+
+			"A router presents a new key after a reset or a firmware change, and an RD08 also after a reboot unless soft persistence keeps its key. "+
+			"Another device on the network can present a different key too.\n"+
+			"Replace the stored key only if you expected this change. Replace it? [yes/no]: ",
+			prompt.Address, strings.Join(prompt.Previous, ", "), prompt.Algorithm, prompt.Fingerprint)
+		answer, err := readSecretLine(input)
+		return err == nil && strings.EqualFold(strings.TrimSpace(answer), "yes")
+	}
 }
 
 func (o *operationOptions) events(cmd *cobra.Command) app.EventSink {

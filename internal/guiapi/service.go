@@ -45,8 +45,9 @@ type EventEmitter interface {
 	Emit(operationID string, event app.Event)
 }
 
-// Confirmer handles unknown public host keys without hiding fingerprints. ctx is the operation's context: a
-// question still open when the operation is canceled or ends is answered no.
+// Confirmer handles unknown and changed public host keys without hiding fingerprints (a changed key has
+// prompt.Previous). ctx is the operation's context: a question still open when the operation is canceled or ends
+// is answered no.
 type Confirmer interface {
 	Confirm(ctx context.Context, operationID string, prompt hostkey.Prompt) bool
 }
@@ -577,9 +578,12 @@ func (s *Service) policy(operationID string, request HostKeyRequest) hostkey.Pol
 	}
 	policy := hostkey.Policy{KnownHostsPath: path, PinSHA256: request.PinSHA256, AcceptNew: request.AcceptNew}
 	if s.confirmer != nil {
-		policy.Confirm = func(prompt hostkey.Prompt) bool {
+		confirm := func(prompt hostkey.Prompt) bool {
 			return s.confirmer.Confirm(s.operationContext(operationID), operationID, prompt)
 		}
+		policy.Confirm = confirm
+		// A changed key reaches the same dialog with prompt.Previous set, so a person decides (spec §9.3 item 2).
+		policy.ConfirmChange = confirm
 	}
 	return policy
 }

@@ -185,6 +185,7 @@ func ExecuteWithInput(
 						answer, err := readSecretLine(stdin)
 						return err == nil && strings.EqualFold(strings.TrimSpace(answer), "yes")
 					}
+					policy.ConfirmChange = confirmChangedHostKey(cmd.ErrOrStderr(), stdin)
 				}
 			}
 			transport, _ := cmd.Flags().GetString("transport")
@@ -246,6 +247,7 @@ func ExecuteWithInput(
 					answer, err := readSecretLine(stdin)
 					return err == nil && strings.EqualFold(strings.TrimSpace(answer), "yes")
 				}
+				policy.ConfirmChange = confirmChangedHostKey(cmd.ErrOrStderr(), stdin)
 			}
 			events := app.EventSinkFunc(func(event app.Event) {
 				message := fmt.Sprintf("%s: %s (%s)\n", event.Operation, event.Stage, event.Status)

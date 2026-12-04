@@ -10,9 +10,9 @@ const prompt = {
   fingerprint: "SHA256:abc",
 };
 
-async function open(source?: string, waiting = 0) {
+async function open(source?: string, waiting = 0, previous?: string[]) {
   const store = reactive({
-    hostKeyPrompt: null as Record<string, string> | null,
+    hostKeyPrompt: null as Record<string, unknown> | null,
     hostKeyWaiting: waiting,
     resolveHostKey: vi.fn(),
   });
@@ -20,7 +20,9 @@ async function open(source?: string, waiting = 0) {
     global: { components: { NModal, NCard, NInput }, provide: { operations: store } },
     attachTo: document.body,
   });
-  store.hostKeyPrompt = source ? { ...prompt, source } : { ...prompt };
+  const next: Record<string, unknown> = source ? { ...prompt, source } : { ...prompt };
+  if (previous) next.previous_fingerprints = previous;
+  store.hostKeyPrompt = next;
   await new Promise((resolve) => setTimeout(resolve, 60));
   const dialog = document.body.querySelector<HTMLElement>(".confirm-dialog")!;
   return { wrapper, dialog, store };
@@ -64,6 +66,42 @@ describe("HostKeyDialog", () => {
     expect(document.activeElement).not.toBe(accept);
     accept.click();
     expect(store.resolveHostKey).toHaveBeenCalledWith(true);
+    wrapper.unmount();
+  });
+});
+
+describe("HostKeyDialog for a changed key", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  it("shows the stored and the presented fingerprint with a danger tone", async () => {
+    const { wrapper, dialog } = await open(undefined, 0, ["SHA256:old1", "SHA256:old2"]);
+    expect(dialog.textContent).toContain("SSH 主机密钥已变化");
+    expect(dialog.textContent).toContain("已保存：SHA256:old1、SHA256:old2");
+    expect(dialog.textContent).toContain("现在：SHA256:abc");
+    expect(dialog.textContent).toContain("替换为新密钥");
+    expect(dialog.textContent).not.toContain("接受并保存此密钥");
+    expect(dialog.classList.contains("confirm-dialog--danger")).toBe(true);
+    wrapper.unmount();
+  });
+
+  it("names an agent's operation and leaves the replacement to the user", async () => {
+    const { wrapper, dialog, store } = await open("agent", 0, ["SHA256:old"]);
+    expect(dialog.textContent).toContain("Agent 操作遇到已变化的 SSH 主机密钥");
+    const replace = [...dialog.querySelectorAll("button")].find((button) =>
+      button.textContent?.includes("替换为新密钥"),
+    )!;
+    expect(document.activeElement).not.toBe(replace);
+    replace.click();
+    expect(store.resolveHostKey).toHaveBeenCalledWith(true);
+    wrapper.unmount();
+  });
+
+  it("keeps the unknown-key variant when nothing was stored", async () => {
+    const { wrapper, dialog } = await open(undefined, 0, []);
+    expect(dialog.textContent).toContain("未知 SSH 主机密钥");
+    expect(dialog.classList.contains("confirm-dialog--danger")).toBe(false);
     wrapper.unmount();
   });
 });

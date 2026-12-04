@@ -84,8 +84,8 @@ router's SSH host key yet (it never does for a router whose SSH was off and neve
 ask you whether to trust it and then to pass `accept_new_host_key: true` to `guide_apply`. Without it an
 unknown key stops the run: before any write when SSH was already on, or, when SSH was off, after turning it
 on, which ends `partial` and blocks the router until a person runs `routerctl --host <address> recovery ack`.
-A key this computer already knows needs no flag, and a changed key (`HOST_KEY_MISMATCH`) is refused either
-way. The CLI and the desktop app show the fingerprint and ask instead.
+A key this computer already knows needs no flag, and a changed key (`HOST_KEY_MISMATCH`) is never accepted by a
+flag. The CLI and the desktop app show the fingerprints and ask instead; only a person can replace a changed key.
 
 ## Timeouts
 

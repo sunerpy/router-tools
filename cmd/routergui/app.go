@@ -201,8 +201,18 @@ type HostKeyPrompt struct {
 	Address     string `json:"address"`
 	Algorithm   string `json:"algorithm"`
 	Fingerprint string `json:"fingerprint"`
+	// PreviousFingerprints are the stored keys of a changed key; the window then asks whether to replace them.
+	PreviousFingerprints []string `json:"previous_fingerprints,omitempty"`
 	// Source is "agent" when an agent started the operation.
 	Source string `json:"source,omitempty"`
+}
+
+func newHostKeyPrompt(promptID, operationID, source string, prompt hostkey.Prompt) HostKeyPrompt {
+	return HostKeyPrompt{
+		PromptID: promptID, OperationID: operationID,
+		Address: prompt.Address, Algorithm: prompt.Algorithm, Fingerprint: prompt.Fingerprint,
+		PreviousFingerprints: prompt.Previous, Source: source,
+	}
 }
 
 type promptBroker struct {
@@ -231,10 +241,7 @@ func (b *promptBroker) Confirm(ctx context.Context, operationID string, prompt h
 	if b.owns != nil && b.owns(operationID) {
 		source = guiapi.SourceAgent
 	}
-	runtime.EventsEmit(b.ctx, "hostkey:confirm", HostKeyPrompt{
-		PromptID: promptID, OperationID: operationID,
-		Address: prompt.Address, Algorithm: prompt.Algorithm, Fingerprint: prompt.Fingerprint, Source: source,
-	})
+	runtime.EventsEmit(b.ctx, "hostkey:confirm", newHostKeyPrompt(promptID, operationID, source, prompt))
 	select {
 	case accept := <-channel:
 		return accept
