@@ -82,7 +82,7 @@ const planSteps: GuideStep[] = [
     id: "soft_install",
     action: "decide_after",
     reason: "after_ssh",
-    effects: ["script_write", "uci_commit"],
+    effects: ["script_write", "host_key_save", "uci_commit"],
   },
   { id: "reboot_verify", action: "needs_input", reason: "root_password_missing" },
 ];

@@ -83,6 +83,31 @@ func (s *fakeAllService) DeepPersist(_ context.Context, request app.DeepRequest,
 }
 
 // The human output prints every report warning, such as the step whose answer was lost before SSH was verified.
+// Soft persistence says whether the router's host key was saved, and prints the warning of a Telnet run.
+func TestSoftOutputShowsTheHostKeyAndWarnings(t *testing.T) {
+	t.Parallel()
+
+	service := &fakeAllService{}
+	service.softReport = app.SoftReport{Operation: "persist soft", Result: app.SoftResult{
+		Outcome: "installed", HostKeySaved: false,
+		Warnings: []string{"this run used Telnet, so the router's SSH host key was neither checked nor saved"},
+	}}
+	code, stdout, stderr := executeWithInput(t, service, "root\n", "--non-interactive", "--yes", "--root-password-stdin", "persist", "soft")
+	if code != 0 {
+		t.Fatalf("exit = %d, stderr = %s", code, stderr)
+	}
+	if !strings.Contains(stdout, "Host key saved: false\n") || !strings.Contains(stdout, "Warning: this run used Telnet,") {
+		t.Fatalf("stdout = %q", stdout)
+	}
+
+	service = &fakeAllService{}
+	service.softReport = app.SoftReport{Operation: "persist remove", Result: app.SoftResult{Outcome: "removed"}}
+	code, stdout, stderr = executeWithInput(t, service, "root\n", "--non-interactive", "--yes", "--root-password-stdin", "persist", "remove")
+	if code != 0 || strings.Contains(stdout, "Host key saved") {
+		t.Fatalf("remove exit = %d, stdout = %q, stderr = %s", code, stdout, stderr)
+	}
+}
+
 func TestEnableOutputPrintsWarnings(t *testing.T) {
 	t.Parallel()
 

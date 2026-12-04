@@ -25,6 +25,9 @@ const (
 	SoftConflict SoftState = "conflict"
 	// SoftOrphanFile: the managed script exists without its UCI include.
 	SoftOrphanFile SoftState = "orphan_file"
+	// SoftKeyDrift: script and include are installed, but the saved SSH host key is missing or is not the key the
+	// inspection verified; an install repairs it.
+	SoftKeyDrift SoftState = "key_drift"
 )
 
 // SoftInspector reads the soft-persistence state over a verified SSH root shell without writing.

@@ -826,7 +826,7 @@ POSIX Shell 单引号转义统一实现为：将每个 `'` 替换为 `'"'"'`，�
 | 同上，且用户显式选择重置 root 密码         | `enable_ssh` 执行，影响中列出修改 root 密码                  |
 | 已有通过校验的托管备份                     | `backup` 跳过；否则执行，只走 SSH                            |
 | 软固化已安装并校验通过                     | `soft_install` 跳过                                          |
-| 软固化未安装，或脚本内容漂移               | `soft_install` 执行                                          |
+| 软固化未安装、脚本内容漂移或主机密钥未保存 | `soft_install` 执行                                          |
 | 脚本权限漂移、UCI 漂移                     | `blocked`，需先单独执行 `persist remove`                     |
 | 外来配置、残留脚本                         | `blocked`，需人工检查；工具不覆盖                            |
 | SSH 尚不可用                               | `soft_install` 为 `decide_after`，开启 SSH 后再检查          |
@@ -938,14 +938,20 @@ flowchart TD
 # auto_ssh: restore dropbear access at boot
 sleep 5
 sed -i 's/channel=.*/channel="debug"/g' /etc/init.d/dropbear || exit 1
+key=/data/auto_ssh/dropbear_rsa_host_key
+if [ -s "$key" ]; then
+mkdir -p /etc/dropbear && chmod 0700 /etc/dropbear && cp "$key" /etc/dropbear/dropbear_rsa_host_key && chmod 0600 /etc/dropbear/dropbear_rsa_host_key
+fi
 /etc/init.d/dropbear restart
 ```
 
 固定校验值：
 
 ```text
-SHA-256 = ac1e6149e096d731ed505b4eccf0caa67e11aa232e438064f5b35a2e1b370450
+SHA-256 = 21b5feff0cf18dad0460cca865be337a0e65dea220a0083730d67a8c585304b8
 ```
+
+RD08 1.1.96 的 `/etc` 是内存盘，`/etc/dropbear` 不会保留，Dropbear 的 init 在 `/etc/dropbear/dropbear_rsa_host_key` 为空时生成新密钥，所以每次开机主机密钥都会变（2026-12-04 实测）。脚本在启动 Dropbear 之前把保存的密钥复制回去，init 因而跳过生成，Dropbear 使用同一密钥。没有保存的密钥或复制失败时，init 照常生成新密钥，工具按 §9.3 第 2 条把它当作已变化的密钥。0.1.x 安装的脚本（SHA-256 `ac1e6149…0450`）没有这几行，检查时报告 `file_drift`。
 
 如果实现修改了任何一个字节，必须同步更新测试向量和本文版本，不能仍宣称与该 profile 完全一致。
 
@@ -953,7 +959,7 @@ SHA-256 = ac1e6149e096d731ed505b4eccf0caa67e11aa232e438064f5b35a2e1b370450
 
 1. profile 匹配。
 2. 建立已验证 root Shell；默认 SSH，显式 `--allow-telnet` 时可回退。
-3. 检查 `base64`、`sha256sum`、`uci`、`sed`、`sh`、`chmod`、`mv` 可用。
+3. 检查 `base64`、`sha256sum`、`uci`、`sed`、`sh`、`chmod`、`mv` 可用；经 SSH 安装时还检查 `dropbearkey`、`cp`、`cmp`。
 4. 检查 `/etc/init.d/dropbear` 存在。
 5. 读取现有 `firewall.auto_ssh`：不存在可安装；存在且不是本工具约定配置时，必须停止，不能覆盖用户配置。
 6. 普通确认后进入安装。
@@ -966,7 +972,11 @@ SHA-256 = ac1e6149e096d731ed505b4eccf0caa67e11aa232e438064f5b35a2e1b370450
 目录：/data/auto_ssh
 最终文件：/data/auto_ssh/auto_ssh.sh
 临时文件：/data/auto_ssh/.auto_ssh.sh.rd08ctl.tmp
+保存的主机密钥：/data/auto_ssh/dropbear_rsa_host_key
+密钥临时文件：/data/auto_ssh/.dropbear_rsa_host_key.rd08ctl.tmp
 ```
+
+经 SSH 安装时，写入之前先用 `dropbearkey -y -f /etc/dropbear/dropbear_rsa_host_key` 读出当前密钥文件的公钥部分（该命令不输出私钥），其 SHA-256 指纹必须等于本次 SSH 连接核对过的主机密钥；不一致或读不出公钥时以 `HOST_KEY_MISMATCH` 停止，不写任何内容。脚本、UCI 和已保存密钥都已正确时返回 `already_installed`，不写入。
 
 执行逻辑：
 
@@ -976,7 +986,8 @@ SHA-256 = ac1e6149e096d731ed505b4eccf0caa67e11aa232e438064f5b35a2e1b370450
 4. 校验通过后 `chmod 0755`。
 5. 使用 `mv` 原子替换最终文件。
 6. 删除可能残留的临时文件。
-7. 写入 UCI：
+7. 仅经 SSH 安装时：`cp /etc/dropbear/dropbear_rsa_host_key <密钥临时文件> && chmod 0600 <密钥临时文件> && mv <密钥临时文件> /data/auto_ssh/dropbear_rsa_host_key`，再用 `cmp -s` 比较源文件和保存的文件。私钥只在路由器内复制，工具从不读取私钥字节。
+8. 写入 UCI：
 
 ```sh
 uci set firewall.auto_ssh=include
@@ -986,7 +997,9 @@ uci set firewall.auto_ssh.enabled='1'
 uci commit firewall
 ```
 
-写 UCI 前必须确保最终文件已通过全部文件校验。任何一步失败都停止后续步骤，并记录 `partial` 或 `failed`。
+写 UCI 前必须确保最终文件已通过全部文件校验，经 SSH 安装时还要保存好主机密钥；UCI 让脚本在开机时生效，所以最后写。任何一步失败都停止后续步骤，并记录 `partial` 或 `failed`。
+
+经 Telnet 安装（`--allow-telnet` 回退，或深度固化 FINAL_RESTORE 使用的 Telnet Shell）时没有核对过的 SSH 密钥：只安装脚本和 UCI，不读取、不保存、不替换也不删除主机密钥；结果 `host_key_saved=false`，并给出警告：没有保存的密钥时，路由器每次重启都会换用新密钥，直到经 SSH 重新安装软固化。桌面端从不经 Telnet 安装软固化。
 
 ### 12.4 安装后校验
 
@@ -1005,18 +1018,20 @@ sha256sum /data/auto_ssh/auto_ssh.sh
 | `firewall.auto_ssh.path`    | `/data/auto_ssh/auto_ssh.sh` |
 | `firewall.auto_ssh.enabled` | `1`                          |
 
+经 SSH 校验时还检查已保存的密钥：`test -s /data/auto_ssh/dropbear_rsa_host_key`，且其 `dropbearkey -y` 指纹等于本次连接核对过的密钥，否则以 `HOST_KEY_MISMATCH` 失败。经 SSH 的安装结果 `host_key_saved=true`。
+
 全部通过只能报告「安装并校验成功」。实际开机效果必须由 `reboot-verify` 或用户手动重启后另行验证。
 
 ### 12.5 幂等性
 
 再次执行 `persist soft` 时：
 
-- 配置和脚本均一致：返回 `already_installed`，可重新校验但不重复写。
+- 配置、脚本和（经 SSH 时）已保存的密钥均一致：返回 `already_installed`，可重新校验但不重复写。
 - 文件不一致但 UCI 指向本工具路径：允许按安装事务修复文件。
 - UCI 路径不是本工具路径：冲突失败。
 - 不得覆盖其他名称的 firewall include。
 
-引导流程使用的只读检查只执行上面这些固定读取命令，返回以下状态之一：`not_installed`；`installed_verified`；`file_drift`（UCI 完整、脚本内容不一致，安装可修复）；`mode_drift`（内容一致但脚本不可执行或语法检查失败）；`uci_drift`（路径是本工具路径但其他值不符）；`conflict`（外来路径或无法识别的配置）；`orphan_file`（脚本存在但没有 UCI include）。
+引导流程使用的只读检查只执行上面这些固定读取命令，返回以下状态之一：`not_installed`；`installed_verified`；`file_drift`（UCI 完整、脚本内容不一致，安装可修复）；`mode_drift`（内容一致但脚本不可执行或语法检查失败）；`uci_drift`（路径是本工具路径但其他值不符）；`conflict`（外来路径或无法识别的配置）；`orphan_file`（脚本存在但没有 UCI include）；`key_drift`（脚本和 UCI 都正确，但保存的主机密钥不存在或不是本次 SSH 连接核对过的密钥，安装可修复；检查经 SSH 进行，所以总能比较）。
 
 ### 12.6 移除软固化
 
@@ -1024,9 +1039,9 @@ sha256sum /data/auto_ssh/auto_ssh.sh
 
 1. 读取 UCI path，必须等于 `/data/auto_ssh/auto_ssh.sh`，否则停止。
 2. 执行 `uci delete firewall.auto_ssh && uci commit firewall`。
-3. 删除 `/data/auto_ssh/auto_ssh.sh` 和临时文件。
+3. 删除 `/data/auto_ssh/auto_ssh.sh`、保存的主机密钥和两个临时文件。
 4. 目录为空时用 `rmdir` 删除；非空则保留并警告。
-5. 读回确认 `firewall.auto_ssh` 不存在且文件不存在。
+5. 读回确认 `firewall.auto_ssh` 不存在，且上述文件都不存在。
 
 此操作不得自动：
 
@@ -1039,7 +1054,7 @@ sha256sum /data/auto_ssh/auto_ssh.sh
 ### 12.7 固定脚本 Base64 测试值
 
 ```text
-IyEvYmluL3NoCiMgYXV0b19zc2g6IHJlc3RvcmUgZHJvcGJlYXIgYWNjZXNzIGF0IGJvb3QKc2xlZXAgNQpzZWQgLWkgJ3MvY2hhbm5lbD0uKi9jaGFubmVsPSJkZWJ1ZyIvZycgL2V0Yy9pbml0LmQvZHJvcGJlYXIgfHwgZXhpdCAxCi9ldGMvaW5pdC5kL2Ryb3BiZWFyIHJlc3RhcnQK
+IyEvYmluL3NoCiMgYXV0b19zc2g6IHJlc3RvcmUgZHJvcGJlYXIgYWNjZXNzIGF0IGJvb3QKc2xlZXAgNQpzZWQgLWkgJ3MvY2hhbm5lbD0uKi9jaGFubmVsPSJkZWJ1ZyIvZycgL2V0Yy9pbml0LmQvZHJvcGJlYXIgfHwgZXhpdCAxCmtleT0vZGF0YS9hdXRvX3NzaC9kcm9wYmVhcl9yc2FfaG9zdF9rZXkKaWYgWyAtcyAiJGtleSIgXTsgdGhlbgpta2RpciAtcCAvZXRjL2Ryb3BiZWFyICYmIGNobW9kIDA3MDAgL2V0Yy9kcm9wYmVhciAmJiBjcCAiJGtleSIgL2V0Yy9kcm9wYmVhci9kcm9wYmVhcl9yc2FfaG9zdF9rZXkgJiYgY2htb2QgMDYwMCAvZXRjL2Ryb3BiZWFyL2Ryb3BiZWFyX3JzYV9ob3N0X2tleQpmaQovZXRjL2luaXQuZC9kcm9wYmVhciByZXN0YXJ0Cg==
 ```
 
 测试必须同时验证内容、长度、Base64 往返和 SHA-256，避免不同平台换行造成漂移。
@@ -1095,7 +1110,7 @@ cat /proc/sys/kernel/random/boot_id
 1. 前置确认软固化文件和 UCI 已匹配。
 2. 普通确认后执行一次重启状态机。
 3. 上线后即使 Telnet 可用，也必须再完成 SSH root 登录。
-4. 重新验证自启脚本、权限、语法、哈希和 UCI。
+4. 重新验证自启脚本、权限、语法、哈希和 UCI；经 SSH 时还验证路由器使用的是保存的主机密钥（§12.4）。
 5. 最终满足新 `boot_id` + SSH root + 软固化配置完整才成功。
 
 ## 14. 全分区备份与校验
@@ -1275,6 +1290,8 @@ manifest 不得包含管理密码、root 密码、`stok`、Web `key`、任何私
 12. 恢复记录未阻断（§16.6）。
 
 任何前置检查失败都不得写 `crash`、`nvram` 或 `bdata`。
+
+RD08 1.1.96 另有一项人工前置条件，工具暂不检查：已经经 SSH 安装软固化并保存主机密钥（`soft_install` 检查为 `installed_verified`）。否则重连时若 SSH 已可用，会遇到重启后新生成的密钥，`RebootAndWait` 立即以 `HOST_KEY_MISMATCH` 结束；没有软固化时重连走 Telnet，但 FINAL_RESTORE 启动 Dropbear 会生成新密钥，FINAL_VERIFY 在全部写入之后失败。两种情况都会保留 journal。
 
 ### 15.4 Journal 阶段
 

@@ -43,6 +43,7 @@ const (
 	EffectRootPasswordChange = "root_password_change"
 	EffectLocalBackup        = "local_backup"
 	EffectScriptWrite        = "script_write"
+	EffectHostKeySave        = "host_key_save"
 	EffectUCICommit          = "uci_commit"
 	EffectReboot             = "reboot"
 )
@@ -73,6 +74,7 @@ const (
 	ReasonSoftUCIDrift           = "soft_uci_drift"
 	ReasonSoftConflict           = "soft_conflict"
 	ReasonSoftOrphanFile         = "soft_orphan_file"
+	ReasonSoftKeyDrift           = "soft_key_drift"
 	ReasonRebootSelected         = "reboot_selected"
 	ReasonCapabilityMissing      = "capability_missing"
 	ReasonIncompatible           = "incompatible"
@@ -97,7 +99,7 @@ const (
 
 var (
 	enableStepEffects = []string{EffectTemporaryMACRules, EffectNVRAMCommit, EffectDropbearStart, EffectRootPasswordChange}
-	softStepEffects   = []string{EffectScriptWrite, EffectUCICommit}
+	softStepEffects   = []string{EffectScriptWrite, EffectHostKeySave, EffectUCICommit}
 )
 
 // GuideStep is one planned step.
@@ -236,6 +238,8 @@ func softStep(soft SoftState) GuideStep {
 		return GuideStep{ID: id, Action: ActionRun, Reason: ReasonSoftNotInstalled, Effects: softStepEffects}
 	case SoftFileDrift:
 		return GuideStep{ID: id, Action: ActionRun, Reason: ReasonSoftFileDrift, Effects: softStepEffects}
+	case SoftKeyDrift:
+		return GuideStep{ID: id, Action: ActionRun, Reason: ReasonSoftKeyDrift, Effects: softStepEffects}
 	case SoftModeDrift:
 		return GuideStep{ID: id, Action: ActionBlocked, Reason: ReasonSoftModeDrift, Maintenance: MaintenancePersistRemove}
 	case SoftUCIDrift:

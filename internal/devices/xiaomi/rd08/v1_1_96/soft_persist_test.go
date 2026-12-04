@@ -45,13 +45,16 @@ func TestAutoSSScriptVector(t *testing.T) {
 	t.Parallel()
 
 	hash := fmt.Sprintf("%x", sha256.Sum256([]byte(autoSSHScript)))
-	if hash != "ac1e6149e096d731ed505b4eccf0caa67e11aa232e438064f5b35a2e1b370450" {
+	if hash != "21b5feff0cf18dad0460cca865be337a0e65dea220a0083730d67a8c585304b8" {
 		t.Fatalf("script hash = %s", hash)
+	}
+	if autoSSHHash != hash {
+		t.Fatalf("autoSSHHash = %s, want %s", autoSSHHash, hash)
 	}
 	if !strings.HasSuffix(autoSSHScript, "\n") || strings.Contains(autoSSHScript, "\r") {
 		t.Fatal("script line ending drift")
 	}
-	const wantBase64 = "IyEvYmluL3NoCiMgYXV0b19zc2g6IHJlc3RvcmUgZHJvcGJlYXIgYWNjZXNzIGF0IGJvb3QKc2xlZXAgNQpzZWQgLWkgJ3MvY2hhbm5lbD0uKi9jaGFubmVsPSJkZWJ1ZyIvZycgL2V0Yy9pbml0LmQvZHJvcGJlYXIgfHwgZXhpdCAxCi9ldGMvaW5pdC5kL2Ryb3BiZWFyIHJlc3RhcnQK"
+	const wantBase64 = "IyEvYmluL3NoCiMgYXV0b19zc2g6IHJlc3RvcmUgZHJvcGJlYXIgYWNjZXNzIGF0IGJvb3QKc2xlZXAgNQpzZWQgLWkgJ3MvY2hhbm5lbD0uKi9jaGFubmVsPSJkZWJ1ZyIvZycgL2V0Yy9pbml0LmQvZHJvcGJlYXIgfHwgZXhpdCAxCmtleT0vZGF0YS9hdXRvX3NzaC9kcm9wYmVhcl9yc2FfaG9zdF9rZXkKaWYgWyAtcyAiJGtleSIgXTsgdGhlbgpta2RpciAtcCAvZXRjL2Ryb3BiZWFyICYmIGNobW9kIDA3MDAgL2V0Yy9kcm9wYmVhciAmJiBjcCAiJGtleSIgL2V0Yy9kcm9wYmVhci9kcm9wYmVhcl9yc2FfaG9zdF9rZXkgJiYgY2htb2QgMDYwMCAvZXRjL2Ryb3BiZWFyL2Ryb3BiZWFyX3JzYV9ob3N0X2tleQpmaQovZXRjL2luaXQuZC9kcm9wYmVhciByZXN0YXJ0Cg=="
 	if got := base64.StdEncoding.EncodeToString([]byte(autoSSHScript)); got != wantBase64 {
 		t.Fatalf("script Base64 = %s", got)
 	}
@@ -314,7 +317,7 @@ func softSuccessShell(existing ...bool) *fakeCommandShell {
 			return commandFixture{}
 		}
 		if strings.HasPrefix(command, "sha256sum ") {
-			return commandFixture{stdout: "ac1e6149e096d731ed505b4eccf0caa67e11aa232e438064f5b35a2e1b370450  /data/auto_ssh/auto_ssh.sh\n"}
+			return commandFixture{stdout: autoSSHHash + "  /data/auto_ssh/auto_ssh.sh\n"}
 		}
 		return commandFixture{}
 	}}

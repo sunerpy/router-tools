@@ -53,7 +53,11 @@ A saved root password is never sent over Telnet and never to an SSH host key tha
 
 Soft persistence installs `/data/auto_ssh/auto_ssh.sh` and the `firewall.auto_ssh` include. Installation verification does not prove boot behavior. Only `reboot-verify` or an equivalent manual reboot can establish that.
 
-Removal is restricted to the managed path. It does not restore the old root password, disable NVRAM services, stop Dropbear, or modify partitions.
+An RD08 generates a new SSH host key after every boot, because `/etc` is a RAM disk. Installed over SSH, soft persistence therefore also saves a copy of the router's host key, including its private key, as `/data/auto_ssh/dropbear_rsa_host_key` (mode 0600, readable by root only) on the router, after checking that it is the key this connection verified; the boot script restores it before Dropbear starts. Anyone with root access to the router or to a full backup can read that private key, as they could read the live one. The tool itself never reads the private key bytes. Installed over Telnet, nothing about the key is checked or saved, and the router presents a new key after each reboot.
+
+A changed host key is refused. A person can replace the stored key after comparing both fingerprints in the interactive CLI or the desktop app; no flag, MCP call or deep-persistence step can.
+
+Removal is restricted to the managed path and also deletes the saved host key. It does not restore the old root password, disable NVRAM services, stop Dropbear, or modify partitions.
 
 ## Backup limitations
 
@@ -75,6 +79,8 @@ Before the first write, the tool requires:
 - required tools and a readable `crash` partition;
 - the resolved profile's exact deep acknowledgement (`RD08-DEEP` for `xiaomi-rd08-1.1.96`), checked before any network access and again after resolution;
 - no existing journal for that host/run directory.
+
+On RD08 1.1.96, install soft persistence over SSH first, so the host key survives the three reboots: otherwise a reconnect that reaches SSH meets a regenerated key and the run stops with `HOST_KEY_MISMATCH` after its first write, or, when the reconnects use Telnet, the final SSH verification fails after all writes. The tool does not check this yet; the journal is kept in both cases.
 
 `--yes` cannot replace the deep acknowledgement. The tool never automatically retries an uncertain crash write/erase, never resumes from a guessed stage, and never attempts automatic rescue.
 

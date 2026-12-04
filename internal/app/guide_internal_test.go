@@ -43,7 +43,7 @@ func TestPlanStepsRules(t *testing.T) {
 	enableSkip := step(StepEnableSSH, ActionSkip, ReasonRootSSHVerified, nil, nil)
 	backupSkip := step(StepBackup, ActionSkip, ReasonBackupVerified, nil, nil)
 	backupRun := step(StepBackup, ActionRun, ReasonBackupMissing, []string{EffectLocalBackup}, nil)
-	softEffects := []string{EffectScriptWrite, EffectUCICommit}
+	softEffects := []string{EffectScriptWrite, EffectHostKeySave, EffectUCICommit}
 	softSkip := step(StepSoftInstall, ActionSkip, ReasonSoftInstalledVerified, nil, nil)
 	softLater := step(StepSoftInstall, ActionDecideAfter, ReasonAfterSSH, softEffects, nil)
 	softBlocked := func(reason, maintenance string) GuideStep {
@@ -109,6 +109,12 @@ func TestPlanStepsRules(t *testing.T) {
 			name:  "file drift is repaired by an install",
 			facts: base(func(f *guideFacts) { f.Soft = SoftFileDrift }),
 			steps: []GuideStep{enableSkip, backupSkip, step(StepSoftInstall, ActionRun, ReasonSoftFileDrift, softEffects, nil)}, inputs: []string{InputRootPassword},
+		},
+		{
+			// Script and include in place, but no saved host key (installed by 0.1.x): an install saves it.
+			name:  "soft key drift is reinstalled",
+			facts: base(func(f *guideFacts) { f.Soft = SoftKeyDrift }),
+			steps: []GuideStep{enableSkip, backupSkip, step(StepSoftInstall, ActionRun, ReasonSoftKeyDrift, softEffects, nil)}, inputs: []string{InputRootPassword},
 		},
 		{
 			name:  "mode drift needs a separate remove",
@@ -223,7 +229,7 @@ func TestPlanDigestIsStableAndCoversEveryConfirmedField(t *testing.T) {
 			Steps: []GuideConfirmedStep{
 				{ID: StepEnableSSH, Action: ActionRun, Effects: enableEffects},
 				{ID: StepBackup, Action: ActionRun, Effects: []string{EffectLocalBackup}},
-				{ID: StepSoftInstall, Action: ActionDecideAfter, Effects: []string{EffectScriptWrite, EffectUCICommit}},
+				{ID: StepSoftInstall, Action: ActionDecideAfter, Effects: []string{EffectScriptWrite, EffectHostKeySave, EffectUCICommit}},
 			},
 		}
 	}

@@ -134,6 +134,7 @@ const stateRows = computed(() => {
     uci_drift: "防火墙配置漂移",
     conflict: "外来配置",
     orphan_file: "残留脚本",
+    key_drift: "主机密钥未保存",
   };
   const root: Record<string, string> = {
     verified: "已验证",

@@ -280,7 +280,7 @@ const enableEffects = [
   "dropbear_start",
   "root_password_change",
 ];
-const softEffects = ["script_write", "uci_commit"];
+const softEffects = ["script_write", "host_key_save", "uci_commit"];
 
 function previewGoals(goals: GuideGoal[]): GuideGoal[] {
   const order: GuideGoal[] = ["ssh", "backup", "soft", "reboot"];

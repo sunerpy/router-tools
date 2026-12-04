@@ -57,12 +57,12 @@ RD08 1.1.96 (Xiaomi BE6500 Pro), one router, tested by its owner with the help o
 
 ## Current release labels
 
-| Area              | Offline implementation tests       | Real-device acceptance                          |
-| ----------------- | ---------------------------------- | ----------------------------------------------- |
-| Doctor/Web auth   | Passed                             | Pending                                         |
-| SSH/Telnet verify | Loopback passed                    | Pending                                         |
-| Enable            | Fake/HTTP contract passed          | Pending                                         |
-| Soft/reboot       | Fake state-machine passed          | Pending                                         |
-| Backup            | Filesystem/loopback passed         | Pending                                         |
-| Deep persistence  | Release-blocking fake tests passed | **Not run; independent authorization required** |
-| Desktop GUI       | Go/Vitest/build and browser QA     | Windows UI and real-device operations pending   |
+| Area              | Offline implementation tests       | Real-device acceptance                                              |
+| ----------------- | ---------------------------------- | ------------------------------------------------------------------- |
+| Doctor/Web auth   | Passed                             | Pending                                                             |
+| SSH/Telnet verify | Loopback passed                    | Pending                                                             |
+| Enable            | Fake/HTTP contract passed          | Pending                                                             |
+| Soft/reboot       | Fake state-machine passed          | Pending; saving the host key across a reboot is not device-verified |
+| Backup            | Filesystem/loopback passed         | Pending                                                             |
+| Deep persistence  | Release-blocking fake tests passed | **Not run; independent authorization required**                     |
+| Desktop GUI       | Go/Vitest/build and browser QA     | Windows UI and real-device operations pending                       |
