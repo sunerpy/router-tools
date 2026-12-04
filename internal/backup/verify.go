@@ -35,7 +35,7 @@ func Verify(directory string) error {
 	if err := decoder.Decode(&trailing); err != io.EOF {
 		return &device.Error{Code: device.CodeBackupIncomplete, Message: "manifest contains trailing JSON data"}
 	}
-	if manifest.SchemaVersion != 1 || !manifest.Complete || manifest.ToolVersion == "" || manifest.CreatedAt.IsZero() {
+	if (manifest.SchemaVersion != 1 && manifest.SchemaVersion != 2) || !manifest.Complete || manifest.ToolVersion == "" || manifest.CreatedAt.IsZero() {
 		return &device.Error{Code: device.CodeBackupIncomplete, Message: "manifest is incomplete or has an unsupported schema"}
 	}
 	if manifest.Device.Profile == "" || manifest.Device.Hardware == "" || manifest.Device.ROMVersion == "" || manifest.BootID == "" {
@@ -47,17 +47,28 @@ func Verify(directory string) error {
 	expectedSums := map[string]struct{}{"manifest.json": {}, manifest.MTDTextFile: {}}
 	indices := make(map[int]struct{})
 	files := make(map[string]struct{})
+	reads := 0
 	for _, partition := range manifest.Partitions {
-		if partition.Size == 0 || partition.EraseSize == 0 || !lowercaseSHA256.MatchString(partition.SHA256) {
+		if partition.Size == 0 || partition.EraseSize == 0 {
 			return &device.Error{Code: device.CodeBackupIncomplete, Message: "manifest contains an invalid partition record"}
 		}
 		if _, exists := indices[partition.Index]; exists {
 			return &device.Error{Code: device.CodeBackupLayoutMismatch, Message: "manifest contains duplicate MTD indices"}
 		}
+		indices[partition.Index] = struct{}{}
+		if err := checkLayoutFields(manifest.SchemaVersion, partition); err != nil {
+			return err
+		}
+		if partition.NotRead != "" {
+			continue // a recorded UBI volume: its bytes are inside a raw partition of this backup
+		}
+		reads++
+		if !lowercaseSHA256.MatchString(partition.SHA256) {
+			return &device.Error{Code: device.CodeBackupIncomplete, Message: "manifest contains an invalid partition record"}
+		}
 		if _, exists := files[partition.File]; exists {
 			return &device.Error{Code: device.CodeBackupLayoutMismatch, Message: "manifest contains duplicate partition paths"}
 		}
-		indices[partition.Index] = struct{}{}
 		files[partition.File] = struct{}{}
 		expectedSums[partition.File] = struct{}{}
 		_, actualHash, err := hashRegularFile(directory, partition.File)
@@ -74,6 +85,9 @@ func Verify(directory string) error {
 		if actualHash != partition.SHA256 {
 			return &device.Error{Code: device.CodeBackupHashMismatch, Message: fmt.Sprintf("partition %d hash changed", partition.Index)}
 		}
+	}
+	if reads == 0 {
+		return &device.Error{Code: device.CodeBackupIncomplete, Message: "manifest reads no partition"}
 	}
 	mtdData, err := readRegularSmall(directory, manifest.MTDTextFile, 1<<20)
 	if err != nil {
@@ -92,6 +106,39 @@ func Verify(directory string) error {
 	}
 	if err := verifySums(directory, string(sumsData), expectedSums); err != nil {
 		return err
+	}
+	return nil
+}
+
+// checkLayoutFields applies spec §14.6: schema 1 has no type and reads every entry; in schema 2 every entry has a
+// kernel type, and exactly the UBI volumes are recorded without being read, with no source, file or hash.
+func checkLayoutFields(schema int, partition Partition) error {
+	invalid := func(format string, args ...any) error {
+		return &device.Error{Code: device.CodeBackupIncomplete, Message: fmt.Sprintf(format, args...)}
+	}
+	if schema == 1 {
+		if partition.Type != "" || partition.NotRead != "" {
+			return invalid("schema 1 manifest records a type or an unread entry")
+		}
+		return nil
+	}
+	if _, known := mtdTypes[partition.Type]; !known {
+		return invalid("MTD %d has an invalid type", partition.Index)
+	}
+	switch partition.NotRead {
+	case "":
+		if partition.Type == "ubi" {
+			return invalid("MTD %d has type ubi but is not recorded as unread", partition.Index)
+		}
+	case notReadUBIVolume:
+		if partition.Type != "ubi" {
+			return invalid("MTD %d is unread but has type %s", partition.Index, partition.Type)
+		}
+		if partition.Source != "" || partition.File != "" || partition.SHA256 != "" {
+			return invalid("unread MTD %d names a file", partition.Index)
+		}
+	default:
+		return invalid("MTD %d has an invalid not_read reason", partition.Index)
 	}
 	return nil
 }

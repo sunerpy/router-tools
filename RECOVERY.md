@@ -12,6 +12,7 @@ There is deliberately no automatic `resume`, `restore`, or one-click rescue comm
 3. Check SSH independently with the current root credentials and pinned host key.
 4. For enable failures, inspect all `attempted_macs` and `cleanup` entries. Remove remaining temporary rules through the router Web UI only after confirming their exact values.
 5. Do not change NVRAM or Telnet settings automatically; their previous values are unknown and they may be needed for diagnosis.
+6. A schema-2 backup lists UBI volumes (`not_read: "ubi_volume"`) without their own files. Their data is inside the raw partition that carries the UBI device (`/sys/class/ubi/ubi*/mtd_num`, for example `ubi24` on mtd24 on RD08 1.1.96), so restoring that raw partition restores the volumes.
 
 ## Recovery record and acknowledgement
 

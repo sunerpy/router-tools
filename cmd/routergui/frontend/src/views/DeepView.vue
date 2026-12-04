@@ -158,7 +158,10 @@ const stepperCurrent = computed(() => (dialogOpen.value ? 3 : step.value));
 // The checks the tool performs before the first write (RISKS.md). They are not shown as passed:
 // only the report of a run carries that evidence.
 const checks = [
-  { title: "备份目录通过本地完整性校验", detail: "manifest、SHA256SUMS、每个分区的长度与哈希" },
+  {
+    title: "备份目录通过本地完整性校验",
+    detail: "manifest、SHA256SUMS、每个已读取分区的长度与哈希",
+  },
   { title: "在线身份、完整 MTD 布局与 boot_id 一致", detail: "与备份记录逐项比对" },
   { title: "托管目录中没有这台路由器的 journal", detail: "已有 journal 时拒绝从头开始" },
   { title: "所需工具存在且 crash 分区可读", detail: "缺任何一项都在写入前停止" },

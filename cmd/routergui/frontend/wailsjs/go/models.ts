@@ -1218,9 +1218,11 @@ export namespace backup {
 	    name: string;
 	    size: number;
 	    erase_size: number;
-	    source: string;
-	    file: string;
-	    sha256: string;
+	    type?: string;
+	    not_read?: string;
+	    source?: string;
+	    file?: string;
+	    sha256?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new Partition(source);
@@ -1232,6 +1234,8 @@ export namespace backup {
 	        this.name = source["name"];
 	        this.size = source["size"];
 	        this.erase_size = source["erase_size"];
+	        this.type = source["type"];
+	        this.not_read = source["not_read"];
 	        this.source = source["source"];
 	        this.file = source["file"];
 	        this.sha256 = source["sha256"];

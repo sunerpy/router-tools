@@ -24,7 +24,8 @@ type RebootVerifier interface {
 	RebootVerify(context.Context, device.Target, secret.Password, hostkey.Policy, bool) (RebootResult, error)
 }
 
-// BackupCreator downloads all partitions through adapter-approved SSH.
+// BackupCreator downloads every raw flash partition through adapter-approved SSH; the adapter's layout policy may
+// record UBI-emulated devices without reading them.
 type BackupCreator interface {
 	CreateBackup(context.Context, device.Target, secret.Password, hostkey.Policy, backup.CreateOptions) (backup.Manifest, error)
 }
