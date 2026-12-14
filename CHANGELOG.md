@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.2.0](https://github.com/sunerpy/router-tools/compare/v0.1.1...v0.2.0) (2026-12-14)
+
+
+### Features
+
+* **ssh:** 主机密钥变化时显示新旧指纹并可确认替换 ([#17](https://github.com/sunerpy/router-tools/issues/17)) ([932a52f](https://github.com/sunerpy/router-tools/commit/932a52f8cd0f4494f7aac8893f7a901f85090aff))
+
+
+### Bug Fixes
+
+* **backup:** 备份记录 UBI 卷映射设备而不读取 ([#16](https://github.com/sunerpy/router-tools/issues/16)) ([8f173f5](https://github.com/sunerpy/router-tools/commit/8f173f5ae9a7522a7e9410f0bb7f7bdfe5cba35f))
+* **enable:** MAC 请求按规范时限等待，无应答时仍核对 SSH ([#15](https://github.com/sunerpy/router-tools/issues/15)) ([fb4cd6a](https://github.com/sunerpy/router-tools/commit/fb4cd6a8cfebfe0231ebf56bed1b639ce35d2f07))
+* **gui:** 向导执行结果写明每一步实际完成的内容 ([#19](https://github.com/sunerpy/router-tools/issues/19)) ([e61ff65](https://github.com/sunerpy/router-tools/commit/e61ff65ba9966a15ca91bb260efff7a7b4d41392))
+* **persist:** 软固化保留 Dropbear 主机密钥 ([#18](https://github.com/sunerpy/router-tools/issues/18)) ([0423b5c](https://github.com/sunerpy/router-tools/commit/0423b5ce96a35a58722dc6710fd653b1c6bb59c2))
+
 ## [0.1.1](https://github.com/sunerpy/router-tools/compare/v0.1.0...v0.1.1) (2026-11-27)
 
 
