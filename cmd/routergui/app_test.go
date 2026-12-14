@@ -2,11 +2,14 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/sunerpy/router-tools/internal/app"
 	"github.com/sunerpy/router-tools/internal/device"
 	"github.com/sunerpy/router-tools/internal/guiapi"
+	"github.com/sunerpy/router-tools/internal/safety/hostkey"
 	"github.com/sunerpy/router-tools/internal/wiring"
 )
 
@@ -59,5 +62,25 @@ func TestWindowRequestsRecordThisBinarysVersion(t *testing.T) {
 		if application.guide.ToolVersion != "v9.8.7" {
 			t.Fatalf("guided run with tool version %q recorded %q", sent, application.guide.ToolVersion)
 		}
+	}
+}
+
+// The dialog's event carries the stored fingerprints of a changed key, so the window can show both (spec §9.3
+// item 2); an unknown key has none.
+func TestHostKeyPromptCarriesTheStoredFingerprints(t *testing.T) {
+	t.Parallel()
+
+	changed := newHostKeyPrompt("prompt-1", "operation-1", "", hostkey.Prompt{
+		Address: "192.168.31.1:22", Algorithm: "ssh-rsa", Fingerprint: "SHA256:new", Previous: []string{"SHA256:old"},
+	})
+	if changed.Fingerprint != "SHA256:new" || len(changed.PreviousFingerprints) != 1 || changed.PreviousFingerprints[0] != "SHA256:old" {
+		t.Fatalf("prompt = %+v", changed)
+	}
+	data, err := json.Marshal(newHostKeyPrompt("prompt-2", "operation-2", guiapi.SourceAgent, hostkey.Prompt{Fingerprint: "SHA256:k"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "previous_fingerprints") || !strings.Contains(string(data), `"source":"agent"`) {
+		t.Fatalf("unknown-key prompt JSON = %s", data)
 	}
 }

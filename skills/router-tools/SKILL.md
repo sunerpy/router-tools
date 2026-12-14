@@ -54,7 +54,8 @@ If the MCP server is not configured, use the CLI (see "Without MCP").
    `required_inputs` lists `new_root_password`. Add `accept_new_host_key: true` when the user agreed in
    step 4. Without it an unknown key stops the run: before any write when SSH was already on, or after
    turning SSH on when it was off, which ends `partial` and blocks the router until a person checks it. A
-   key this computer already knows needs no flag; a changed key (`HOST_KEY_MISMATCH`) is refused either way.
+   key this computer already knows needs no flag; a changed key (`HOST_KEY_MISMATCH`) is never accepted by a
+   flag: only a person at the desktop dialog or the CLI can replace it.
 7. Keep calling `operation_wait` with the `operation_id` until `done` is true, then report each step's
    status.
 
@@ -90,7 +91,7 @@ A `partial` or `unknown` status decides before any error code: stop and report.
 | `AGENT_WRITES_DISABLED`                                      | Writes are off for agents; ask the user.                                                                                                                                                                          |
 | `CREDENTIAL_NOT_FOUND`, `WEB_AUTH_FAILED`, `SSH_AUTH_FAILED` | Ask the user for the right password.                                                                                                                                                                              |
 | `SSH_HOST_KEY_REJECTED`                                      | This computer does not know the router's SSH host key. From `guide_plan` or `preflight`, ask whether the user trusts it; if so, repeat that call with the root password typed in and `accept_new_host_key: true`. |
-| `HOST_KEY_MISMATCH`                                          | Stop and tell the user: the router's SSH key changed (a reset router, or another device at this address). A person must check it.                                                                                 |
+| `HOST_KEY_MISMATCH`                                          | Stop and tell the user: the router's SSH key changed (a reset or reboot, or another device at this address); show both fingerprints from the message. A person replaces it in the app.                            |
 | `UNSUPPORTED_DEVICE`, `UNSUPPORTED_FIRMWARE`                 | This router or firmware is not supported; do not try other tools.                                                                                                                                                 |
 
 ## Never

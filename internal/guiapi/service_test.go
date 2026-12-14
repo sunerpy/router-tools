@@ -306,6 +306,46 @@ func TestVerifyUsesGUIHostKeyConfirmer(t *testing.T) {
 	}
 }
 
+// A changed key reaches the same desktop dialog with its stored fingerprints, so a person decides (spec §9.3
+// item 2); without a confirmer (routerctl mcp) nothing can replace it.
+func TestChangedHostKeysAskTheGUIConfirmer(t *testing.T) {
+	t.Parallel()
+
+	application := &fakeApplication{}
+	confirm := &recordingConfirmer{}
+	service := guiapi.New(application, &eventRecorder{}, confirm)
+	if _, err := service.Verify(t.Context(), guiapi.OperationRequest{OperationID: "verify-2", Target: device.DefaultTarget(), RootPassword: "root"}); err != nil {
+		t.Fatal(err)
+	}
+	change := application.verifyRequest.HostKeyPolicy.ConfirmChange
+	if change == nil {
+		t.Fatal("changed-key confirmation was not wired")
+	}
+	if !change(hostkey.Prompt{Fingerprint: "SHA256:new", Previous: []string{"SHA256:old"}}) ||
+		len(confirm.prompts) != 1 || confirm.prompts[0].Previous[0] != "SHA256:old" || confirm.operations[0] != "verify-2" {
+		t.Fatalf("prompts = %+v, operations = %q", confirm.prompts, confirm.operations)
+	}
+
+	headless := &fakeApplication{}
+	if _, err := guiapi.New(headless, &eventRecorder{}, nil).Verify(t.Context(), guiapi.OperationRequest{OperationID: "verify-3", Target: device.DefaultTarget(), RootPassword: "root"}); err != nil {
+		t.Fatal(err)
+	}
+	if headless.verifyRequest.HostKeyPolicy.ConfirmChange != nil {
+		t.Fatal("a service without a confirmer can replace changed keys")
+	}
+}
+
+type recordingConfirmer struct {
+	prompts    []hostkey.Prompt
+	operations []string
+}
+
+func (c *recordingConfirmer) Confirm(_ context.Context, operationID string, prompt hostkey.Prompt) bool {
+	c.prompts = append(c.prompts, prompt)
+	c.operations = append(c.operations, operationID)
+	return true
+}
+
 // Wails rejects the promise and discards the value whenever a bound method
 // returns a non-nil error, so terminal reports must travel as the value.
 func TestTerminalFailureReportIsDeliveredWithoutBindingError(t *testing.T) {

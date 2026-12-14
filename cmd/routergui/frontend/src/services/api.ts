@@ -45,6 +45,8 @@ export interface HostKeyPrompt {
   address: string;
   algorithm: string;
   fingerprint: string;
+  /** Fingerprints stored for this address when its key changed; absent for an unknown key. */
+  previous_fingerprints?: string[];
   /** "agent" when an agent started the operation. */
   source?: string;
 }
