@@ -190,7 +190,8 @@ func (p *Prober) EnableSSH(ctx context.Context, target device.Target, adminPassw
 	if lostStep > 0 {
 		result.Warnings = append(result.Warnings, fmt.Sprintf(
 			"the router did not answer enable step %d of %d; SSH root login with the new root password was verified afterwards, so later steps were not sent",
-			lostStep, len(commands)))
+			lostStep, len(commands),
+		))
 	}
 	if cleanupFailed {
 		result.Status = app.StatusPartial
