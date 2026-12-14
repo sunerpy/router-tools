@@ -3,10 +3,26 @@ import { computed, type Component } from "vue";
 import { Activity, Database, RotateCw, ShieldCheck } from "lucide-vue-next";
 import AppBadge from "./AppBadge.vue";
 import StatusBadge from "./StatusBadge.vue";
-import { ACTION, MAINTENANCE, STEP_TITLE, effectText, reasonText } from "../services/guideText";
+import {
+  ACTION,
+  MAINTENANCE,
+  STEP_TITLE,
+  effectText,
+  reasonText,
+  stepOutcome,
+} from "../services/guideText";
 import type { GuideStep, GuideStepID, GuideStepResult } from "../services/api";
 
 const props = defineProps<{ steps?: GuideStep[]; results?: GuideStepResult[] }>();
+
+// A step's reason describes the router before the run. A succeeded step states what it did instead; a
+// skipped step's reason still holds; any other step marks its reason as the pre-run detection.
+function resultSentence(result: GuideStepResult): string {
+  if (result.status === "succeeded") return stepOutcome(result);
+  if (!result.reason) return "";
+  const reason = reasonText(result.reason);
+  return result.status === "skipped" ? reason : `执行前检测：${reason}`;
+}
 
 const ICON: Record<GuideStepID, Component> = {
   enable_ssh: ShieldCheck,
@@ -20,7 +36,7 @@ const rows = computed(() => {
     return props.results.map((result) => ({
       id: result.id,
       action: result.action,
-      reason: result.reason ? reasonText(result.reason) : "",
+      reason: resultSentence(result),
       effects: [] as string[],
       maintenance: result.maintenance
         ? (MAINTENANCE[result.maintenance] ?? result.maintenance)
