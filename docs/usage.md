@@ -147,7 +147,7 @@ routerctl --yes persist remove
 routerctl --yes reboot-verify
 ```
 
-Installation verifies file permissions, syntax, SHA-256, and all four UCI values. It does not claim boot verification. `reboot-verify` requires a changed `boot_id`, final SSH root, and a second complete soft-configuration verification.
+Installation verifies file permissions, syntax, SHA-256, and all four UCI values. Over SSH it also saves the router's SSH host key (`/data/auto_ssh/dropbear_rsa_host_key`, private key included, mode 0600) after checking that it is the key the connection verified, and the boot script restores it, so the RD08 keeps its key across reboots; the output says `Host key saved: true`. Over Telnet (`--allow-telnet`) the key is neither checked nor saved, and a warning says so. A soft persistence installed by 0.1.x shows as `file_drift` and one without a saved key as `key_drift`; `persist soft` or `setup` repairs both. `persist remove` also deletes the saved key. It does not claim boot verification. `reboot-verify` requires a changed `boot_id`, final SSH root, and a second complete soft-configuration verification.
 
 ## Backup
 

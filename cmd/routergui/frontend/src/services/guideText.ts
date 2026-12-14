@@ -38,6 +38,7 @@ export const REASON: Record<string, string> = {
   soft_uci_drift: "防火墙配置与预期不一致。先在「维护」中移除软固化，再重新检测。",
   soft_conflict: "发现不是本工具写入的防火墙配置。工具不会覆盖它，请人工检查。",
   soft_orphan_file: "脚本存在但缺少防火墙配置，请人工检查。",
+  soft_key_drift: "软固化没有保存当前的 SSH 主机密钥，重启后会换用新密钥。重新安装即可修复。",
   reboot_selected: "每次都会执行：重启后验证 SSH 与软固化。",
   capability_missing: "当前 profile 不支持这一步。",
   incompatible: "设备与所选 profile 不兼容。",
@@ -54,6 +55,8 @@ export const EFFECT: Record<string, string> = {
   root_password_change: "把 root 密码改为你输入的新密码",
   local_backup: "通过 SSH 读取全部闪存分区，保存到新的本地备份目录",
   script_write: "在路由器上写入工具管理的开机脚本",
+  host_key_save:
+    "把路由器的 SSH 主机密钥（含私钥）复制到路由器的 /data/auto_ssh，重启后仍用同一密钥",
   uci_commit: "提交一条工具管理的防火墙 include，开机时运行该脚本",
   reboot: "重启路由器，网络会中断几分钟",
 };

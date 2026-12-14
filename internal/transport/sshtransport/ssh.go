@@ -37,7 +37,13 @@ type Shell struct {
 	conn   net.Conn
 	client *ssh.Client
 	closed bool
+	// hostKey is the SHA-256 fingerprint of the key the first handshake verified.
+	hostKey string
 }
+
+// HostKeyFingerprint returns the SHA-256 fingerprint of the host key the connection's first handshake verified.
+// Later key exchanges cannot change it: the callback refuses any other key on the same connection.
+func (s *Shell) HostKeyFingerprint() string { return s.hostKey }
 
 // Dial establishes TCP and SSH within bounded deadlines.
 func Dial(ctx context.Context, config Config) (*Shell, error) {
@@ -63,6 +69,7 @@ func Dial(ctx context.Context, config Config) (*Shell, error) {
 	decide := config.HostKeyCallback
 	var handshaking atomic.Bool
 	handshaking.Store(true)
+	var verified string
 	clientConfig := &ssh.ClientConfig{
 		User: "root",
 		Auth: []ssh.AuthMethod{ssh.Password(config.Password.Expose())},
@@ -75,7 +82,11 @@ func Dial(ctx context.Context, config Config) (*Shell, error) {
 			}
 			_ = connection.SetDeadline(time.Time{})
 			defer func() { _ = connection.SetDeadline(time.Now().Add(timeout)) }()
-			return decide(hostname, remote, key)
+			if err := decide(hostname, remote, key); err != nil {
+				return err
+			}
+			verified = ssh.FingerprintSHA256(key)
+			return nil
 		},
 		Timeout: timeout,
 	}
@@ -97,7 +108,7 @@ func Dial(ctx context.Context, config Config) (*Shell, error) {
 		return nil, device.WrapError(device.CodeSSHUnreachable, "SSH handshake failed", err)
 	}
 	_ = connection.SetDeadline(time.Time{})
-	return &Shell{conn: connection, client: ssh.NewClient(clientConnection, channels, requests)}, nil
+	return &Shell{conn: connection, client: ssh.NewClient(clientConnection, channels, requests), hostKey: verified}, nil
 }
 
 // Run implements shell.Shell.

@@ -508,6 +508,14 @@ func renderOperationHuman(writer io.Writer, report any) error {
 		if err != nil {
 			return err
 		}
+		if value.Operation == "persist soft" {
+			if _, err := fmt.Fprintf(writer, "Host key saved: %t\n", value.Result.HostKeySaved); err != nil {
+				return err
+			}
+		}
+		if err := renderWarnings(writer, value.Result.Warnings); err != nil {
+			return err
+		}
 		if err := renderCredentialNotes(writer, value.Credentials); err != nil {
 			return err
 		}

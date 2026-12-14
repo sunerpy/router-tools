@@ -127,6 +127,16 @@ func inspectSoft(ctx context.Context, remote shell.Shell) (app.SoftState, error)
 			return "", err
 		}
 	}
+	// The inspection shell is SSH (inspectionShell), so the verified key is known.
+	if verified := verifiedHostKey(remote); verified != "" {
+		match, err := savedKeyMatches(ctx, remote, verified)
+		if err != nil {
+			return "", err
+		}
+		if !match {
+			return app.SoftKeyDrift, nil
+		}
+	}
 	return app.SoftInstalledVerified, nil
 }
 

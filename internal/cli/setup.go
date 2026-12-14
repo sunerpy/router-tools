@@ -34,6 +34,7 @@ var effectText = map[string]string{
 	app.EffectRootPasswordChange: "sets the root password to the new one you enter",
 	app.EffectLocalBackup:        "reads every flash partition over SSH into a new local backup directory",
 	app.EffectScriptWrite:        "writes the managed boot script on the router",
+	app.EffectHostKeySave:        "saves a copy of the router's SSH host key, including its private key, under /data/auto_ssh on the router so the key survives reboots",
 	app.EffectUCICommit:          "commits a managed firewall include that runs the script at boot",
 	app.EffectReboot:             "reboots the router; the network is down for several minutes",
 }

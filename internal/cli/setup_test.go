@@ -60,7 +60,7 @@ func freshPlan() app.GuidePlanReport {
 	steps := []app.GuideStep{
 		{ID: app.StepEnableSSH, Action: app.ActionRun, Reason: app.ReasonSSHClosed, Effects: enableEffects, Inputs: []string{app.InputAdminPassword, app.InputNewRootPassword}},
 		{ID: app.StepBackup, Action: app.ActionRun, Reason: app.ReasonBackupMissing, Effects: []string{app.EffectLocalBackup}},
-		{ID: app.StepSoftInstall, Action: app.ActionDecideAfter, Reason: app.ReasonAfterSSH, Effects: []string{app.EffectScriptWrite, app.EffectUCICommit}},
+		{ID: app.StepSoftInstall, Action: app.ActionDecideAfter, Reason: app.ReasonAfterSSH, Effects: []string{app.EffectScriptWrite, app.EffectHostKeySave, app.EffectUCICommit}},
 	}
 	confirmation := &app.GuideConfirmation{
 		SchemaVersion: 1, Target: device.DefaultTarget(),
@@ -69,7 +69,7 @@ func freshPlan() app.GuidePlanReport {
 		Steps: []app.GuideConfirmedStep{
 			{ID: app.StepEnableSSH, Action: app.ActionRun, Effects: enableEffects},
 			{ID: app.StepBackup, Action: app.ActionRun, Effects: []string{app.EffectLocalBackup}},
-			{ID: app.StepSoftInstall, Action: app.ActionDecideAfter, Effects: []string{app.EffectScriptWrite, app.EffectUCICommit}},
+			{ID: app.StepSoftInstall, Action: app.ActionDecideAfter, Effects: []string{app.EffectScriptWrite, app.EffectHostKeySave, app.EffectUCICommit}},
 		},
 	}
 	return app.GuidePlanReport{
@@ -108,7 +108,10 @@ func TestSetupPlanOnlyRendersTheStepsWithoutApplying(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("setup --plan-only exit = %d, stderr = %s", code, stderr)
 	}
-	for _, want := range []string{"enable_ssh", "run", "nvram_commit", "decide_after", "admin_password"} {
+	for _, want := range []string{
+		"enable_ssh", "run", "nvram_commit", "decide_after", "admin_password",
+		"host_key_save: saves a copy of the router's SSH host key, including its private key, under /data/auto_ssh",
+	} {
 		if !strings.Contains(stdout, want) {
 			t.Fatalf("plan output %q does not mention %q", stdout, want)
 		}

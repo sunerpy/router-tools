@@ -6,6 +6,9 @@ type SoftResult struct {
 	Verified       bool     `json:"verified"`
 	RebootVerified bool     `json:"reboot_verified"`
 	Warnings       []string `json:"warnings,omitempty"`
+	// HostKeySaved: the router's SSH host key, checked against the key the connection verified, is saved so
+	// that soft persistence restores it at boot. Telnet runs never save it.
+	HostKeySaved bool `json:"host_key_saved"`
 	// WriteStarted is set before the adapter issues its first device write; it is the only evidence
 	// that may mark a failed run as having changed nothing on the router.
 	WriteStarted bool `json:"write_started"`

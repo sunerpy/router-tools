@@ -18,7 +18,7 @@
 
 `routerctl` 是一个 Go 命令行工具，同一套核心也驱动 Wails 桌面端（Router Tools）。首个适配是**小米 BE6500 Pro（RD08）固件 1.1.96**。
 
-> **验证状态：** 协议、状态机、回环 SSH/Telnet、文件系统和 CLI 测试都离线运行，本仓库的测试从未连接真实路由器，所有功能都还没有做真机验收（见 [docs/compatibility.md](docs/compatibility.md)）。尤其是深度固化：已经实现，但**从未在真实设备上运行**。
+> **验证状态：** 自动测试都离线运行，从不连接真实路由器。2026-12-04 在一台 RD08 1.1.96 上通过了只读检测、SSH root 验证和全分区备份的真机验收；开启 SSH、软固化、重启验证等写入操作还没有真机验收（见 [docs/compatibility.md](docs/compatibility.md)）。深度固化已经实现，但**从未在真实设备上运行**。
 
 ## 特性
 
