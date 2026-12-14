@@ -135,7 +135,7 @@ routerctl --yes enable
 
 `--yes` confirms the ordinary state change after the command displays its risk boundary. The adapter first checks whether the supplied root password already works; if so, it returns `already_verified` without MAC writes. Otherwise it executes the three fixed commands, cleans every attempted MAC, and verifies SSH root up to three times.
 
-A cleanup failure after root verification is `partial` (exit 10), not success. An add-request timeout is `unknown` and is not retried.
+A cleanup failure after root verification is `partial` (exit 10), not success. An add request that gets no answer (20 s) is never sent again, and the later steps are not sent; the run still removes its rules and checks SSH. When root login with the new password works and every rule was removed, the run succeeds with a warning naming the step that got no answer; otherwise it is `unknown`.
 
 ## Soft persistence
 

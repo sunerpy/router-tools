@@ -47,14 +47,27 @@ func (s *Session) sendMACRule(ctx context.Context, form url.Values, timeout time
 			return device.WrapError(device.CodeWebProtocolError, "MAC rule response was invalid", err)
 		}
 		if write {
-			return device.WrapError(device.CodeRemoteResultUnknown, "MAC add result is unknown; do not retry automatically", err)
+			return device.WrapError(device.CodeRemoteResultUnknown,
+				"MAC add "+lostAnswer(err, timeout)+"; the router may have run the command, do not send it again", err)
 		}
-		return device.WrapError(device.CodeRemoteResultUnknown, "MAC delete transport failed", err)
+		return device.WrapError(device.CodeRemoteResultUnknown, "MAC delete "+lostAnswer(err, timeout), err)
 	}
 	if err := validateMACRuleResponse(body); err != nil {
 		return err
 	}
 	return nil
+}
+
+// lostAnswer says why a request has no answer. It never quotes err, whose URL carries the stok.
+func lostAnswer(err error, timeout time.Duration) string {
+	switch {
+	case errors.Is(err, context.Canceled):
+		return "was canceled before the router answered"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "got no answer within " + timeout.String()
+	default:
+		return "lost the connection before the router answered"
+	}
 }
 
 func validateMACRule(mac, command string) error {

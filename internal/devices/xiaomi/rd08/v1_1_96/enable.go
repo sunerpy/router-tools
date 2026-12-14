@@ -89,6 +89,8 @@ func (p *Prober) EnableSSH(ctx context.Context, target device.Target, adminPassw
 		"printf '%s' '" + encodedPassword + "' | base64 -d | passwd root",
 	}
 	var primaryErr error
+	// lostStep is the 1-based step whose add request got no answer: the router may have run it.
+	lostStep := 0
 	for index, command := range commands {
 		// Spec §16.5: a run canceled before a new write is sent stops without sending it, also when the
 		// cancellation ended the pre-check above (a host-key decision, for example).
@@ -100,6 +102,12 @@ func (p *Prober) EnableSSH(ctx context.Context, target device.Target, adminPassw
 		result.AttemptedMACs = append(result.AttemptedMACs, mac)
 		if err := session.AddMACRule(ctx, mac, command); err != nil {
 			primaryErr = err
+			var deviceErr *device.Error
+			if errors.As(err, &deviceErr) && deviceErr.Code == device.CodeRemoteResultUnknown {
+				lostStep = index + 1
+				primaryErr = device.WrapError(device.CodeRemoteResultUnknown,
+					fmt.Sprintf("enable step %d of %d: %s", lostStep, len(commands), deviceErr.Message), err)
+			}
 			break
 		}
 		result.AcceptedSteps++
@@ -135,11 +143,10 @@ func (p *Prober) EnableSSH(ctx context.Context, target device.Target, adminPassw
 	if cleanupFailed {
 		result.Warnings = append(result.Warnings, "one or more temporary MAC rules could not be removed; inspect the router Web UI")
 	}
-	if primaryErr != nil {
-		var deviceErr *device.Error
-		if errors.As(primaryErr, &deviceErr) && deviceErr.Code == device.CodeRemoteResultUnknown {
-			result.Status = app.StatusUnknown
-		} else if result.AcceptedSteps > 0 {
+	// Spec §11.4: after a lost add answer the run is never resent, but it checks SSH like after the last command,
+	// because the router may have run the command. Any other failure ends the run here.
+	if primaryErr != nil && lostStep == 0 {
+		if result.AcceptedSteps > 0 {
 			result.Status = app.StatusPartial
 		}
 		return result, primaryErr
@@ -165,11 +172,26 @@ func (p *Prober) EnableSSH(ctx context.Context, target device.Target, adminPassw
 		}
 	}
 	if !result.SSHVerified {
+		if lostStep > 0 {
+			// The checks could not show what the command without an answer did. A cancellation keeps its
+			// CANCELED code (spec §16.5); otherwise the lost answer stays the primary error.
+			result.Status = app.StatusUnknown
+			if err := ctx.Err(); err != nil {
+				return result, device.WrapError(device.CodeCanceled, "operation canceled", err)
+			}
+			return result, primaryErr
+		}
 		result.Status = app.StatusPartial
 		if verifyErr == nil {
 			verifyErr = &device.Error{Code: device.CodeRootVerifyFailed, Message: "SSH root verification failed after three attempts"}
 		}
 		return result, verifyErr
+	}
+	if lostStep > 0 {
+		result.Warnings = append(result.Warnings, fmt.Sprintf(
+			"the router did not answer enable step %d of %d; SSH root login with the new root password was verified afterwards, so later steps were not sent",
+			lostStep, len(commands),
+		))
 	}
 	if cleanupFailed {
 		result.Status = app.StatusPartial
