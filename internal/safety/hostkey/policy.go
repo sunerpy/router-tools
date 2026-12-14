@@ -144,7 +144,8 @@ func (p Policy) Callback(_ context.Context) (ssh.HostKeyCallback, error) {
 // changedKey names both fingerprints, which are public, so a person can compare them (spec §9.3 item 2).
 func changedKey(previous []string, presented, action string) error {
 	return &device.Error{Code: device.CodeHostKeyMismatch, Message: fmt.Sprintf(
-		"SSH host key changed (stored %s, presented %s); %s", strings.Join(previous, ", "), presented, action)}
+		"SSH host key changed (stored %s, presented %s); %s", strings.Join(previous, ", "), presented, action,
+	)}
 }
 
 // replaceable reports whether every stored entry that matched host is a line this tool writes: the plain
