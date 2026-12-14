@@ -1,4 +1,4 @@
-import type { DeepBlocked, GuideAction, GuideStepID } from "./api";
+import type { DeepBlocked, GuideAction, GuideStepID, GuideStepResult } from "./api";
 import type { Tone } from "./summary";
 
 // Simplified Chinese wording for the codes the guided flow, the deep status and the vault report. The
@@ -114,4 +114,32 @@ export function reasonText(code: string): string {
 
 export function effectText(code: string): string {
   return EFFECT[code] ?? code;
+}
+
+// What a succeeded guided step did, read from its own report. The step's reason described the router before
+// the step ran, so a result row shows this sentence instead.
+export function stepOutcome(result: GuideStepResult): string {
+  switch (result.id) {
+    case "enable_ssh":
+      return result.enable?.ssh_verified ? "SSH 已开启，root 已能通过 SSH 登录。" : "SSH 已开启。";
+    case "backup": {
+      const dir = result.backup?.output_dir;
+      return dir ? `已新建托管备份，保存在 ${dir}。` : "已新建托管备份。";
+    }
+    case "soft_install": {
+      const soft = result.soft?.result;
+      const key = soft?.host_key_saved ? "已保存当前 SSH 主机密钥，供重启后恢复。" : "";
+      if (soft?.outcome === "installed") return `已安装软固化，写入后已读回核对。${key}`;
+      if (soft?.outcome === "already_installed")
+        return `软固化已安装且与预期一致，没有改动。${key}`;
+      return "软固化已完成。";
+    }
+    case "reboot_verify": {
+      const reboot = result.reboot?.result;
+      return reboot?.ssh_verified && reboot?.soft_verified
+        ? "重启后 SSH 和软固化都通过了验证。"
+        : "重启验证已完成。";
+    }
+  }
+  return "已完成。";
 }

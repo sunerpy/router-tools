@@ -237,10 +237,11 @@ export interface GuideStepResult {
   status: string;
   effects?: string[];
   maintenance?: string;
-  enable?: unknown;
-  backup?: unknown;
-  soft?: unknown;
-  reboot?: unknown;
+  // The step's own use-case report; only the fields a result row reads are typed.
+  enable?: { ssh_verified?: boolean };
+  backup?: { output_dir?: string };
+  soft?: { result?: { outcome?: string; verified?: boolean; host_key_saved?: boolean } };
+  reboot?: { result?: { ssh_verified?: boolean; soft_verified?: boolean } };
   error?: ReportError;
 }
 

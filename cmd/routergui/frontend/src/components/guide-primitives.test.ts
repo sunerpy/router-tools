@@ -122,6 +122,83 @@ describe("PlanStepList", () => {
     expect(rows[1].text()).toContain("BACKUP_INCOMPLETE");
     expect(rows[2].text()).toContain("未执行");
   });
+
+  it("states what a succeeded step did instead of the router's state before it", () => {
+    const results: GuideStepResult[] = [
+      {
+        id: "enable_ssh",
+        action: "run",
+        reason: "ssh_closed",
+        status: "succeeded",
+        enable: { ssh_verified: true },
+      },
+      {
+        id: "backup",
+        action: "run",
+        reason: "backup_missing",
+        status: "succeeded",
+        backup: { output_dir: "C:\\Users\\me\\RouterTools\\backups\\192.168.3.1-abc\\20261213" },
+      },
+      {
+        id: "soft_install",
+        action: "run",
+        reason: "soft_not_installed",
+        status: "succeeded",
+        soft: { result: { outcome: "installed", verified: true, host_key_saved: true } },
+      },
+      {
+        id: "reboot_verify",
+        action: "run",
+        reason: "reboot_selected",
+        status: "succeeded",
+        reboot: { result: { ssh_verified: true, soft_verified: true } },
+      },
+    ];
+    const rows = mount(PlanStepList, { props: { results } }).findAll("ol > li");
+    expect(rows[0].text()).toContain("SSH 已开启");
+    expect(rows[0].text()).not.toContain("SSH 端口没有开放");
+    expect(rows[1].text()).toContain("已新建托管备份");
+    expect(rows[1].text()).toContain("20261213");
+    expect(rows[1].text()).not.toContain("还没有");
+    expect(rows[2].text()).toContain("已安装软固化");
+    expect(rows[2].text()).toContain("主机密钥");
+    expect(rows[2].text()).not.toContain("尚未安装");
+    expect(rows[3].text()).toContain("重启后");
+  });
+
+  it("says an already installed soft persistence was left unchanged", () => {
+    const results: GuideStepResult[] = [
+      {
+        id: "soft_install",
+        action: "run",
+        reason: "soft_file_drift",
+        status: "succeeded",
+        soft: { result: { outcome: "already_installed", verified: true, host_key_saved: true } },
+      },
+    ];
+    const row = mount(PlanStepList, { props: { results } }).find("ol > li");
+    expect(row.text()).toContain("没有改动");
+    expect(row.text()).not.toContain("不一致");
+  });
+
+  it("labels the reason of a step that did not succeed as the pre-run detection", () => {
+    const results: GuideStepResult[] = [
+      { id: "enable_ssh", action: "skip", reason: "root_ssh_verified", status: "skipped" },
+      {
+        id: "backup",
+        action: "run",
+        reason: "backup_missing",
+        status: "failed",
+        error: { code: "BACKUP_INCOMPLETE", message: "short read" },
+      },
+      { id: "soft_install", action: "not_run", reason: "after_ssh", status: "not_run" },
+    ];
+    const rows = mount(PlanStepList, { props: { results } }).findAll("ol > li");
+    expect(rows[0].text()).toContain("root 已能通过 SSH 登录");
+    expect(rows[0].text()).not.toContain("执行前检测");
+    expect(rows[1].text()).toContain("执行前检测：还没有通过校验的托管备份");
+    expect(rows[2].text()).toContain("执行前检测：");
+  });
 });
 
 describe("CredentialState", () => {

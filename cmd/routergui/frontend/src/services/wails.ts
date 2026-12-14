@@ -528,7 +528,19 @@ function previewApply(request: GuideRequest, scenario: string): GuideApplyReport
       };
     }
     wrote = true;
-    return { id: step.id, action: "run", status: "succeeded", effects: step.effects };
+    const reports: Partial<GuideStepResult> = {
+      enable_ssh: { enable: { ssh_verified: true } },
+      backup: {
+        backup: {
+          output_dir: `~/RouterTools/backups/xiaomi-rd08/${confirmation.target.host}-preview/20261126T010000Z`,
+        },
+      },
+      soft_install: {
+        soft: { result: { outcome: "installed", verified: true, host_key_saved: true } },
+      },
+      reboot_verify: { reboot: { result: { ssh_verified: true, soft_verified: true } } },
+    }[step.id];
+    return { id: step.id, action: "run", status: "succeeded", effects: step.effects, ...reports };
   });
   const status = !stop
     ? "succeeded"
