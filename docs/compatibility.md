@@ -44,6 +44,17 @@ Record tool version/commit, redacted device identifier, firmware, date, tester, 
 
 Firmware-upgrade and factory-reset persistence are separate destructive tests. They are not implied by a successful three-reboot sequence and require their own authorization.
 
+## Real-device observations
+
+RD08 1.1.96 (Xiaomi BE6500 Pro), one router, tested by its owner with the help of the maintainers' tooling. These are the only real-device results so far; nothing here is inferred from offline tests.
+
+| Date       | Version | Step                             | Result                                                                                                                                                                                                                              |
+| ---------- | ------- | -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-11-28 | v0.1.1  | Guided backup (desktop, Windows) | Failed: `BACKUP_INCOMPLETE: MTD 31 download failed`. mtd0-mtd30 were complete with exact sizes; the cause was not recorded.                                                                                                         |
+| 2026-12-04 | v0.1.1  | Guided SSH enable (desktop)      | Reported `unknown` (`REMOTE_RESULT_UNKNOWN: MAC add result is unknown`), yet SSH root login worked afterwards: the commands had run.                                                                                                |
+| 2026-12-04 | —       | Read-only inspection over SSH    | Kernel 5.4.213. sysfs type `nand` for mtd0-mtd28 (together 0x20000000 bytes), `ubi` for mtd29-mtd36; `ubi24:cfg` mounted at `/data`; opening `/dev/mtd31` fails with `Resource busy` (`ubi_open_volume ... error -16`).             |
+| 2026-12-04 | —       | Read-only inspection over SSH    | `/etc` is a RAM disk; `/etc/dropbear` is not persisted, so the RSA host key is generated again at the first Dropbear start after each boot. One RSA-2048 generation took 3.77 s, and the MAC add that starts Dropbear waits for it. |
+
 ## Current release labels
 
 | Area              | Offline implementation tests       | Real-device acceptance                          |

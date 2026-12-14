@@ -203,7 +203,7 @@ func (s *Server) readTools() []toolSpec {
 		{
 			name: toolBackupCreate, title: "Back up all partitions (does not change the router)", class: classL,
 			schema:      schemaFor[rootArgs]("root_password"),
-			description: "Read every MTD partition over SSH into a new managed backup directory on this computer and verify it. Only reads the router. Takes minutes: continue with operation_wait.",
+			description: "Read every raw flash partition over SSH into a new managed backup directory on this computer and verify it; MTD devices that only map UBI volumes are listed in the manifest, not read, because their data is inside the raw partitions. Only reads the router. Takes minutes: continue with operation_wait.",
 			handle:      s.handleBackupCreate,
 		},
 		{

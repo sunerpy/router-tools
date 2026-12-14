@@ -11,15 +11,18 @@ import (
 
 var mtdLinePattern = regexp.MustCompile(`^mtd([0-9]+):[ \t]+([0-9A-Fa-f]+)[ \t]+([0-9A-Fa-f]+)[ \t]+"([^"]*)"[ \t]*$`)
 
-// Partition identifies an MTD partition by index, not by name.
+// Partition identifies an MTD partition by index, not by name. Schema 2 adds the sysfs type of every entry
+// and marks the entries that were recorded without being read; those have no source, file or hash.
 type Partition struct {
 	Index     int    `json:"index"`
 	Name      string `json:"name"`
 	Size      uint64 `json:"size"`
 	EraseSize uint64 `json:"erase_size"`
-	Source    string `json:"source"`
-	File      string `json:"file"`
-	SHA256    string `json:"sha256"`
+	Type      string `json:"type,omitempty"`
+	NotRead   string `json:"not_read,omitempty"`
+	Source    string `json:"source,omitempty"`
+	File      string `json:"file,omitempty"`
+	SHA256    string `json:"sha256,omitempty"`
 }
 
 // DeviceIdentity binds a backup to one exact device/profile.

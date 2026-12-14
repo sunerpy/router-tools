@@ -507,13 +507,24 @@ func renderOperationHuman(writer io.Writer, report any) error {
 		}
 		return renderOperationError(writer, value.Error)
 	case app.BackupCreateReport:
-		partitions := 0
+		partitions, recorded := 0, 0
 		if value.Manifest != nil {
-			partitions = len(value.Manifest.Partitions)
+			for _, partition := range value.Manifest.Partitions {
+				if partition.NotRead != "" {
+					recorded++
+				} else {
+					partitions++
+				}
+			}
 		}
 		_, err := fmt.Fprintf(writer, "Status: %s\nBackup directory: %s\nPartitions: %d\n", value.Status, value.OutputDir, partitions)
 		if err != nil {
 			return err
+		}
+		if recorded > 0 {
+			if _, err := fmt.Fprintf(writer, "UBI volumes recorded, not read: %d\n", recorded); err != nil {
+				return err
+			}
 		}
 		if err := renderCredentialNotes(writer, value.Credentials); err != nil {
 			return err

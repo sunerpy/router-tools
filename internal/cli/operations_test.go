@@ -61,7 +61,9 @@ func (s *fakeAllService) RebootVerify(_ context.Context, request app.SoftRequest
 func (s *fakeAllService) BackupCreate(_ context.Context, request app.BackupCreateRequest, _ app.EventSink) (app.BackupCreateReport, error) {
 	s.backupRequest = request
 	s.backupReport.Status = app.StatusSucceeded
-	s.backupReport.Manifest = &backup.Manifest{Complete: true}
+	if s.backupReport.Manifest == nil {
+		s.backupReport.Manifest = &backup.Manifest{Complete: true}
+	}
 	return s.backupReport, s.operationErr
 }
 
@@ -172,6 +174,37 @@ func TestConfigDefaultsAndExplicitFlagPrecedence(t *testing.T) {
 	doctorRequest := service.fakeDoctorService.request
 	if doctorRequest.Target.Host != "config-router" || doctorRequest.Target.WebPort != 9090 {
 		t.Fatalf("target = %+v", doctorRequest.Target)
+	}
+}
+
+// The backup summary counts read partitions and, separately, the UBI volumes recorded without being read.
+func TestBackupCreateOutputCountsReadAndRecordedEntries(t *testing.T) {
+	t.Parallel()
+
+	partitions := []backup.Partition{
+		{Index: 0, Type: "nand", File: "partitions/mtd00_a.bin"},
+		{Index: 1, Type: "nand", File: "partitions/mtd01_b.bin"},
+		{Index: 2, Type: "ubi", NotRead: "ubi_volume"},
+	}
+	for name, tc := range map[string]struct {
+		partitions []backup.Partition
+		recorded   string
+	}{
+		"schema 2 with a UBI volume": {partitions: partitions, recorded: "UBI volumes recorded, not read: 1\n"},
+		"every entry read":           {partitions: partitions[:2]},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			service := &fakeAllService{}
+			service.backupReport.Manifest = &backup.Manifest{Complete: true, Partitions: tc.partitions}
+			code, stdout, stderr := executeWithInput(t, service, "root\n", "--non-interactive", "--root-password-stdin", "backup", "create", "--output", "/new-backup")
+			if code != 0 {
+				t.Fatalf("exit = %d, stderr = %s", code, stderr)
+			}
+			if !strings.Contains(stdout, "Partitions: 2\n") || (tc.recorded == "") == strings.Contains(stdout, "UBI volumes") || !strings.Contains(stdout, tc.recorded) {
+				t.Fatalf("stdout = %q", stdout)
+			}
+		})
 	}
 }
 

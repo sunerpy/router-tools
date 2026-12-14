@@ -156,7 +156,7 @@ routerctl backup verify --dir /new/nonexistent/backup-directory
 routerctl backup verify --dir /new/nonexistent/backup-directory --online
 ```
 
-An explicit output directory must not already exist; without `--output` a new time-stamped directory is created under the managed backup root. Creation requires SSH root and streams each MTD node with exact size and SHA-256 verification. Local verify checks manifest schema, paths, regular files, exact sizes, hashes, MTD layout, and complete sorted `SHA256SUMS` coverage.
+An explicit output directory must not already exist; without `--output` a new time-stamped directory is created under the managed backup root. Creation requires SSH root and streams each raw flash partition with exact size and SHA-256 verification. On RD08 1.1.96 the MTD devices that only map UBI volumes (sysfs type `ubi`, mtd29-mtd36) are listed in the manifest with `not_read: "ubi_volume"` and are not opened: their data is inside the raw partitions, and the device of a mounted UBIFS volume cannot be opened. Such a backup uses manifest schema 2, which versions before 0.2.0 refuse. A failed read reports the router's exit status and the first line of its error output. Local verify checks manifest schema, paths, regular files, exact sizes, hashes, MTD layout, and complete sorted `SHA256SUMS` coverage.
 
 `--online` additionally compares device identity, full layout, and unchanged `boot_id` through read-only SSH commands.
 

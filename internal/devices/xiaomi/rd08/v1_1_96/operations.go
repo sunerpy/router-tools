@@ -52,6 +52,9 @@ func (p *Prober) CreateBackup(ctx context.Context, target device.Target, passwor
 		return backup.Manifest{}, &device.Error{Code: device.CodeUnsupportedCapability, Message: "SSH transport does not support binary streaming"}
 	}
 	options.BootID = bootID
+	// Spec §14.1: this profile's raw flash is NAND (mtd0-mtd28 on 1.1.96); the gluebi devices of its UBI volumes
+	// are recorded without being opened, since the device of a mounted UBIFS volume fails with EBUSY.
+	options.Layout = backup.LayoutPolicy{ReadTypes: []string{"nand"}, RecordUBIVolumes: true}
 	return backup.Create(ctx, streaming, options)
 }
 

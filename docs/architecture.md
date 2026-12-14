@@ -69,7 +69,7 @@ A remote write timeout is `unknown`, unless the use case's own read-only check t
 
 ## Local integrity and journals
 
-Backup verification rejects absolute paths, traversal, symlink escape, non-regular files, trailing JSON, missing/extra sums, layout differences, length changes, and hash changes. `SHA256SUMS` covers every partition, `mtd.txt`, and `manifest.json`. During creation, the formal manifest is committed last; a sums failure cannot leave a new `complete=true` manifest.
+Backup verification rejects absolute paths, traversal, symlink escape, non-regular files, trailing JSON, missing/extra sums, layout differences, length changes, and hash changes. `SHA256SUMS` covers every saved partition file, `mtd.txt`, and `manifest.json`; a schema-2 manifest records UBI-emulated MTD devices without a file, and only for sysfs type `ubi`. During creation, the formal manifest is committed last; a sums failure cannot leave a new `complete=true` manifest.
 
 Deep journals use stable stage names and verified old/new boot transitions. Files are 0600, directories 0700, and updates are fsynced and atomically renamed. Existing journals are never overwritten. There is no `resume` command.
 

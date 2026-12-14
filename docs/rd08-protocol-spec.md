@@ -101,7 +101,7 @@
 | F-05 | 软固化 `persist soft`       | 必须         | 文件哈希、权限、语法和 UCI 值全部匹配         |
 | F-06 | 移除软固化 `persist remove` | 必须         | 仅移除工具管理的自启项并读回确认              |
 | F-07 | 重启验证 `reboot-verify`    | 必须         | 观察到下线、新 `boot_id` 和最终 SSH root 登录 |
-| F-08 | 分区备份 `backup create`    | 必须         | 每个 MTD 分区长度和本地 SHA-256 校验通过      |
+| F-08 | 分区备份 `backup create`    | 必须         | 每个读取的原始分区长度和本地 SHA-256 校验通过 |
 | F-09 | 备份校验 `backup verify`    | 必须         | 重新计算本地文件哈希并验证 manifest           |
 | F-10 | 深度固化 `deep-persist`     | 必须，高风险 | 三次重启、标志读回、最终软固化和 SSH 验证通过 |
 | F-11 | 主机密钥保护                | 必须         | 首次确认或固定指纹，密钥变化默认失败          |
@@ -1102,7 +1102,9 @@ cat /proc/sys/kernel/random/boot_id
 
 ### 14.1 目标与限制
 
-`backup create` 通过已验证 SSH root 连接读取 `/proc/mtd` 和每个 MTD 设备，将所有分区保存到电脑。它不向路由器分区写入数据。备份前仍须取得设备信息并确认 profile 匹配，避免把其他设备的分区布局误标为 RD08。
+`backup create` 通过已验证 SSH root 连接读取 `/proc/mtd` 和每个原始闪存分区，将它们保存到电脑。它不向路由器分区写入数据。备份前仍须取得设备信息并确认 profile 匹配，避免把其他设备的分区布局误标为 RD08。
+
+内核用 gluebi 把每个 UBI 卷也映射成一个 MTD 设备（`/sys/class/mtd/mtd<N>/type` 为 `ubi`）。这些设备不是闪存上的独立区域：卷的数据存放在承载它的原始分区里，而原始分区已整个读取。打开挂载着 UBIFS 的卷对应的设备时，内核以读写方式打开该卷，因而返回 `EBUSY`。所以 profile 的布局策略允许时，备份把 `ubi` 设备写进 manifest，但不打开、不读取。RD08 1.1.96 的布局策略是：读取 `nand`，记录 `ubi`。2026-12-04 在 RD08 1.1.96 上实测：mtd0–mtd28 为 `nand`，合计正好 512 MiB；mtd29–mtd36 为 `ubi`；`ubi24:cfg` 挂载在 `/data`，打开 `/dev/mtd31` 报 `Resource busy`。没有布局策略的 profile 仍读取全部 MTD 设备（schema 1）。
 
 备份是逐分区读取的运行时副本，不是所有分区在同一时刻的原子快照。备份期间用户必须停止管理后台配置、升级和其他写操作。工具不得把该限制隐藏为「绝对一致快照」。
 
@@ -1124,8 +1126,8 @@ cat /proc/sys/kernel/random/boot_id
 
 - 根目录初始权限 `0700`，文件 `0600`。
 - 每个分区先写 `<file>.partial`，完成长度和哈希校验后 `fsync` 并原子 rename。
-- 任一失败保留 `.partial` 供诊断，失败详情写入 `backup-report.json`；不得生成 `complete=true` 的 manifest，正式 `manifest.json` 只在全部成功后生成。
-- 本地可用空间至少为分区声明总大小加 10% 余量；取得 `/proc/mtd` 后、读取任何分区前检查，不足即失败。
+- 任一失败保留 `.partial` 供诊断，失败详情写入 `backup-report.json`：读取失败时写明路由器返回的退出码和 stderr 第一行（只保留可打印字符，最多 160 字节）；重试的失败原因不同时一并写出，第一次的原因不得被重试覆盖；取消时报告取消（`CANCELED`），不再重试。不得生成 `complete=true` 的 manifest，正式 `manifest.json` 只在全部成功后生成。
+- 本地可用空间至少为要读取的分区声明总大小加 10% 余量；只记录不读取的 `ubi` 设备不计入。取得 `/proc/mtd` 和设备类型后、读取任何分区前检查，不足即失败。
 - 文件名中的 MTD 名称只允许 `[a-zA-Z0-9._-]`，其他字符替换为 `_`；真实身份以 index 为准。
 
 ### 14.3 `/proc/mtd` 解析
@@ -1146,17 +1148,18 @@ mtd1: 00100000 00020000 "crash"
 4. 至少存在一个分区，否则失败。
 5. 深度固化额外要求存在名为 `crash` 的分区。
 6. 将原始 `/proc/mtd` 文本原样保存为 `mtd.txt`，并在 manifest 中记录其相对路径，便于核对布局。
+7. 有布局策略时，读取任何分区前先对每个 index 执行固定只读命令 `cat /sys/class/mtd/mtd<index>/type`（输出上限 64 字节）。去掉首尾空白后必须是内核 `mtd_type_show` 的固定值之一：`absent ram rom nor nand dataflash ubi mlc-nand unknown`。值为 `ubi` 且策略记录 UBI 卷时，只记录不读取；值在策略的读取类型中时，读取；读取失败、值不在固定集合里、值既不读取也不记录，或者没有任何要读取的设备时，以 `BACKUP_LAYOUT_MISMATCH` 失败，不读取任何分区。
 
 ### 14.4 单分区读取
 
-1. 首选可读节点 `/dev/mtd<index>`；不存在时才检查 `/dev/mtdblock<index>`。
+1. 首选可读节点 `/dev/mtd<index>`；不存在时才检查 `/dev/mtdblock<index>`。只有路由器回答的非零退出才表示节点不可读；检查本身因传输失败、结果未知或取消而失败时，以该原因失败。
 2. 通过 SSH 独立 session 执行固定 `cat <node>`，stdout 作为原始二进制流，stderr 独立收集。
 3. 本地流式写入，同时计算 SHA-256；不得在内存中拼接整个分区。
 4. 读取上限为 manifest 声明 size + 1 字节。超过即失败，防止异常无限流占满磁盘。
 5. 最终字节数必须精确等于 `/proc/mtd` 声明 size，SSH 退出码必须为 0。
 6. 长度不符、非零退出、stderr 显示设备错误或传输中断均使该分区失败。
-7. 失败分区的网络读取可重新开始一次，但必须使用新的 `.partial`，不能续接未验证字节。
-8. 所有分区成功后，再统一生成 manifest 和 `SHA256SUMS`。
+7. 失败分区的网络读取可重新开始一次，但必须使用新的 `.partial`，不能续接未验证字节；取消后不重试。
+8. 所有要读取的分区成功后，再统一生成 manifest 和 `SHA256SUMS`。
 
 不允许通过 Telnet、HTTP 或 Base64 屏幕输出替代二进制 SSH 流。
 
@@ -1190,7 +1193,22 @@ mtd1: 00100000 00020000 "crash"
 }
 ```
 
-`SHA256SUMS` 每行格式为 `<64位小写hex>  <相对路径>\n`，路径统一使用 `/`，覆盖全部分区文件、`mtd.txt` 和 `manifest.json`，按路径字典序排列。它在 manifest 和全部分区完成后最后生成。
+有布局策略时 manifest 为 `schema_version: 2`：每个条目都有 `type`；只记录不读取的条目带 `"not_read": "ubi_volume"`，没有 `source`、`file` 和 `sha256`；条目保持 `/proc/mtd` 的顺序。例如：
+
+```json
+{
+  "index": 31,
+  "name": "cfg",
+  "size": 7491584,
+  "erase_size": 126976,
+  "type": "ubi",
+  "not_read": "ubi_volume"
+}
+```
+
+读取的条目和 schema 1 相同，另加 `"type": "nand"`。schema 1 的输出不变。
+
+`SHA256SUMS` 每行格式为 `<64位小写hex>  <相对路径>\n`，路径统一使用 `/`，覆盖全部已保存的分区文件、`mtd.txt` 和 `manifest.json`，按路径字典序排列。它在 manifest 和全部要读取的分区完成后最后生成。
 
 manifest 不得包含管理密码、root 密码、`stok`、Web `key`、任何私钥或其他秘密。known_hosts 只保存主机公钥而非私钥；其 SSH 主机公钥指纹可以记录，但不是必需字段。
 
@@ -1198,9 +1216,9 @@ manifest 不得包含管理密码、root 密码、`stok`、Web `key`、任何私
 
 纯本地模式：
 
-1. 校验 manifest schema、必需字段和 `complete=true`。
+1. 校验 manifest schema、必需字段和 `complete=true`。只接受 schema 1 和 2。schema 1 的条目不得带 `type` 或 `not_read`。schema 2 的每个条目必须有固定集合里的 `type`；`not_read` 只能为空或 `ubi_volume`，且当且仅当 `type` 为 `ubi` 时为 `ubi_volume`；不读取的条目不得有 `source`、`file`、`sha256`；至少有一个读取的条目。所以深度固化要写的原始分区（RD08 的 `crash`、`bdata`）在通过校验的备份里一定有文件。
 2. 拒绝分区 `file` 和 `mtd_text_file` 中的绝对路径、`..` 和符号链接逃逸。
-3. 逐文件检查存在性、普通文件类型、精确长度和 SHA-256。
+3. 对每个读取的条目逐文件检查存在性、普通文件类型、精确长度和 SHA-256。
 4. 检查 `mtd.txt` 的解析结果与 manifest 分区布局一致。
 5. 检查 `SHA256SUMS` 的格式、覆盖范围和每个哈希均与实际文件一致；其中的路径同样拒绝绝对路径、`..` 和符号链接逃逸。
 6. 任一项不符退出「备份完整性失败」，不得继续深度固化。
@@ -1215,7 +1233,7 @@ manifest 不得包含管理密码、root 密码、`stok`、Web `key`、任何私
 
 ### 14.7 恢复边界
 
-首版没有 `restore` 命令。备份文件仅供有经验人员结合官方恢复工具使用。不得根据「已有备份」推导出「一定可救砖」，也不得在深度固化失败后自动回写 Bootloader、MTD 或 `bdata`。
+首版没有 `restore` 命令。备份文件仅供有经验人员结合官方恢复工具使用。只记录的 UBI 卷随承载它的原始分区一起保存（RD08：`mtd_num` 指向的分区，例如 `ubi24` 在 mtd24），恢复原始分区即恢复其中的卷。不得根据「已有备份」推导出「一定可救砖」，也不得在深度固化失败后自动回写 Bootloader、MTD 或 `bdata`。
 
 ## 15. 深度固化
 
@@ -1612,6 +1630,9 @@ CI 不得连接真实路由器，不得执行真实 MTD 写操作。
 8. 所有文件成功后 verify 通过。
 9. 在线布局或 `boot_id` 不匹配时深度预检失败。
 10. 备份过程中没有任何 MTD 写命令。
+11. 有布局策略时：`ubi` 设备不执行 `test -r` 和 `cat`；manifest 为 schema 2，`SHA256SUMS` 不含其路径；空间检查只计读取的分区；类型读取失败、未知类型、策略既不读取也不记录的类型、没有要读取的设备，均在读取任何分区前以 `BACKUP_LAYOUT_MISMATCH` 失败；没有策略时不读取 sysfs，仍为 schema 1。
+12. 读取失败的错误和 `backup-report.json` 写明退出码与 stderr 第一行（不可打印字符替换为 `?`，最多 160 字节）；重试原因不同时两次都写出；取消时报 `CANCELED` 且不重试；`test -r` 的传输错误不被报成「没有可读节点」。
+13. schema 2 校验拒绝：未读取的非 `ubi` 条目、读取了的 `ubi` 条目、带文件的未读取条目、未知 `type` 或 `not_read`、没有读取条目、带 `type` 的 schema 1、其他 schema，以及为未读取条目列出的 `SHA256SUMS` 行；深度固化在加锁、journal 和适配器之前拒绝这样的备份。
 
 ### 18.8 深度固化 fake 状态机测试
 

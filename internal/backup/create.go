@@ -5,14 +5,18 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/sunerpy/router-tools/internal/device"
 	"github.com/sunerpy/router-tools/internal/transport/shell"
@@ -26,9 +30,31 @@ type CreateOptions struct {
 	BootID      string
 	Now         func() time.Time
 	FreeSpace   func(string) (uint64, error)
+	// Layout decides by sysfs type which MTD devices are read. The zero value reads every device (schema 1).
+	Layout LayoutPolicy
 }
 
-// Create downloads every declared partition through bounded SSH streams.
+// LayoutPolicy is set by an adapter whose exact profile proved its flash layout.
+type LayoutPolicy struct {
+	// ReadTypes are the raw flash types read in full (RD08 1.1.96: "nand").
+	ReadTypes []string
+	// RecordUBIVolumes records the MTD devices gluebi creates for UBI volumes (type "ubi") without opening them:
+	// their bytes are inside the raw partitions, and the device of a mounted UBIFS volume cannot be opened.
+	RecordUBIVolumes bool
+}
+
+func (p LayoutPolicy) enabled() bool { return len(p.ReadTypes) > 0 || p.RecordUBIVolumes }
+
+// notReadUBIVolume is the only reason a schema-2 entry may be recorded without being read.
+const notReadUBIVolume = "ubi_volume"
+
+// mtdTypes are the values the kernel's mtd_type_show prints for /sys/class/mtd/mtdN/type.
+var mtdTypes = map[string]struct{}{
+	"absent": {}, "ram": {}, "rom": {}, "nor": {}, "nand": {}, "dataflash": {}, "ubi": {}, "mlc-nand": {}, "unknown": {},
+}
+
+// Create downloads every declared partition through bounded SSH streams. With a layout policy it reads the raw
+// flash partitions and records the UBI-emulated devices without reading them (schema 2).
 func Create(ctx context.Context, remote shell.StreamingShell, options CreateOptions) (manifest Manifest, resultErr error) {
 	if remote == nil || options.OutputDir == "" {
 		return manifest, &device.Error{Code: device.CodeInvalidArgument, Message: "backup output and streaming shell are required"}
@@ -64,7 +90,7 @@ func Create(ctx context.Context, remote shell.StreamingShell, options CreateOpti
 
 	mtdResult, err := remote.Run(ctx, "cat /proc/mtd", shell.RunOptions{})
 	if err != nil {
-		return manifest, device.WrapError(device.CodeRemoteCommandFailed, "cannot read /proc/mtd", err)
+		return manifest, device.WrapError(device.CodeRemoteCommandFailed, "cannot read /proc/mtd: "+remoteSummary(err), err)
 	}
 	mtdText := string(mtdResult.Stdout)
 	partitions, err := ParseMTD(mtdText)
@@ -74,8 +100,18 @@ func Create(ctx context.Context, remote shell.StreamingShell, options CreateOpti
 	if err := writeFullFile(filepath.Join(options.OutputDir, "mtd.txt"), []byte(mtdText), 0o600); err != nil {
 		return manifest, err
 	}
+	schema := 1
+	if options.Layout.enabled() {
+		schema = 2
+		if err := classify(ctx, remote, partitions, options.Layout); err != nil {
+			return manifest, err
+		}
+	}
 	var total uint64
 	for _, partition := range partitions {
+		if partition.NotRead != "" {
+			continue
+		}
 		if partition.Size > uint64(1<<63-1) {
 			return manifest, &device.Error{Code: device.CodeBackupLayoutMismatch, Message: "MTD partition exceeds the streaming limit"}
 		}
@@ -98,7 +134,7 @@ func Create(ctx context.Context, remote shell.StreamingShell, options CreateOpti
 	}
 
 	manifest = Manifest{
-		SchemaVersion: 1,
+		SchemaVersion: schema,
 		ToolVersion:   options.ToolVersion,
 		CreatedAt:     options.Now().UTC(),
 		Device:        options.Device,
@@ -106,6 +142,10 @@ func Create(ctx context.Context, remote shell.StreamingShell, options CreateOpti
 		MTDTextFile:   "mtd.txt",
 	}
 	for _, partition := range partitions {
+		if partition.NotRead != "" {
+			manifest.Partitions = append(manifest.Partitions, partition)
+			continue
+		}
 		source, err := readableMTDNode(ctx, remote, partition.Index)
 		if err != nil {
 			return Manifest{}, err
@@ -138,14 +178,57 @@ func Create(ctx context.Context, remote shell.StreamingShell, options CreateOpti
 	return manifest, nil
 }
 
-func readableMTDNode(ctx context.Context, remote shell.StreamingShell, index int) (string, error) {
-	primary := fmt.Sprintf("/dev/mtd%d", index)
-	if _, err := remote.Run(ctx, "test -r "+primary, shell.RunOptions{}); err == nil {
-		return primary, nil
+// classify reads every device's sysfs type before anything is read and fails closed on a type the policy
+// neither reads nor records, so a backup never silently leaves out a raw partition.
+func classify(ctx context.Context, remote shell.StreamingShell, partitions []Partition, policy LayoutPolicy) error {
+	reads := 0
+	for i := range partitions {
+		partition := &partitions[i]
+		result, err := remote.Run(ctx, fmt.Sprintf("cat /sys/class/mtd/mtd%d/type", partition.Index), shell.RunOptions{OutputLimit: 64})
+		if err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return device.WrapError(device.CodeBackupIncomplete, "backup stopped", ctxErr)
+			}
+			return device.WrapError(device.CodeBackupLayoutMismatch,
+				fmt.Sprintf("cannot read the type of MTD %d: %s", partition.Index, remoteSummary(err)), err)
+		}
+		value := strings.TrimSpace(string(result.Stdout))
+		if _, known := mtdTypes[value]; !known {
+			return &device.Error{Code: device.CodeBackupLayoutMismatch, Message: fmt.Sprintf("MTD %d has an unrecognized type", partition.Index)}
+		}
+		partition.Type = value
+		switch {
+		case value == "ubi" && policy.RecordUBIVolumes:
+			partition.NotRead = notReadUBIVolume
+		case slices.Contains(policy.ReadTypes, value):
+			reads++
+		default:
+			return &device.Error{
+				Code:    device.CodeBackupLayoutMismatch,
+				Message: fmt.Sprintf("MTD %d has type %s, which this profile neither reads nor records", partition.Index, value),
+			}
+		}
 	}
-	fallback := fmt.Sprintf("/dev/mtdblock%d", index)
-	if _, err := remote.Run(ctx, "test -r "+fallback, shell.RunOptions{}); err == nil {
-		return fallback, nil
+	if reads == 0 {
+		return &device.Error{Code: device.CodeBackupLayoutMismatch, Message: "the layout has no MTD device to read"}
+	}
+	return nil
+}
+
+func readableMTDNode(ctx context.Context, remote shell.StreamingShell, index int) (string, error) {
+	for _, node := range []string{fmt.Sprintf("/dev/mtd%d", index), fmt.Sprintf("/dev/mtdblock%d", index)} {
+		_, err := remote.Run(ctx, "test -r "+node, shell.RunOptions{})
+		if err == nil {
+			return node, nil
+		}
+		// Only an answer from the router says the node is unreadable; anything else is its own failure.
+		var remoteErr *shell.RemoteCommandError
+		if !errors.As(err, &remoteErr) {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return "", device.WrapError(device.CodeBackupIncomplete, fmt.Sprintf("MTD %d download stopped", index), ctxErr)
+			}
+			return "", device.WrapError(device.CodeBackupIncomplete, fmt.Sprintf("cannot check MTD %d: %s", index, remoteSummary(err)), err)
+		}
 	}
 	return "", &device.Error{Code: device.CodeBackupIncomplete, Message: fmt.Sprintf("MTD %d has no readable node", index)}
 }
@@ -155,8 +238,12 @@ func downloadPartition(ctx context.Context, remote shell.StreamingShell, root st
 	partition.File = filepath.ToSlash(filepath.Join("partitions", fmt.Sprintf("mtd%02d_%s.bin", partition.Index, safeMTDName(partition.Name))))
 	partial := filepath.Join(root, filepath.FromSlash(partition.File)) + ".partial"
 	final := filepath.Join(root, filepath.FromSlash(partition.File))
-	var lastErr error
+	var firstErr error
+	var summaries []string
 	for attempt := 0; attempt < 2; attempt++ {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return partition, device.WrapError(device.CodeBackupIncomplete, fmt.Sprintf("MTD %d download stopped", partition.Index), ctxErr)
+		}
 		_ = os.Remove(partial)
 		file, err := os.OpenFile(partial, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 		if err != nil {
@@ -187,9 +274,65 @@ func downloadPartition(ctx context.Context, remote shell.StreamingShell, root st
 			}
 			return partition, nil
 		}
-		lastErr = streamErr
+		// A canceled read is not retried; it is reported as the cancellation.
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return partition, device.WrapError(device.CodeBackupIncomplete, fmt.Sprintf("MTD %d download stopped", partition.Index), ctxErr)
+		}
+		if firstErr == nil {
+			firstErr = streamErr
+		}
+		summaries = append(summaries, remoteSummary(streamErr))
 	}
-	return partition, device.WrapError(device.CodeBackupIncomplete, fmt.Sprintf("MTD %d download failed", partition.Index), lastErr)
+	// Spec §14.2: the first attempt's cause is kept even when the retry fails differently.
+	message := fmt.Sprintf("MTD %d download failed: %s", partition.Index, summaries[0])
+	if len(summaries) > 1 && summaries[1] != summaries[0] {
+		message += "; retry: " + summaries[1]
+	}
+	return partition, device.WrapError(device.CodeBackupIncomplete, message, firstErr)
+}
+
+// stderrSummaryLimit caps the router's stderr line kept in an error.
+const stderrSummaryLimit = 160
+
+// remoteSummary says why a fixed backup command failed. The stderr of these fixed commands carries no secret;
+// only its first line is kept, made printable and capped.
+func remoteSummary(err error) string {
+	var remoteErr *shell.RemoteCommandError
+	if errors.As(err, &remoteErr) {
+		summary := fmt.Sprintf("exit status %d", remoteErr.Result.ExitCode)
+		if line := stderrLine(remoteErr.Result.Stderr); line != "" {
+			summary += ": " + line
+		}
+		return summary
+	}
+	var deviceErr *device.Error
+	if errors.As(err, &deviceErr) {
+		return deviceErr.Error()
+	}
+	var pathErr *os.PathError
+	if errors.As(err, &pathErr) {
+		return "local file error"
+	}
+	return "transport error"
+}
+
+func stderrLine(stderr []byte) string {
+	line, _, _ := strings.Cut(string(stderr), "\n")
+	line = strings.ToValidUTF8(strings.TrimSpace(line), "?")
+	line = strings.Map(func(r rune) rune {
+		if unicode.IsPrint(r) {
+			return r
+		}
+		return '?'
+	}, line)
+	if len(line) > stderrSummaryLimit {
+		cut := stderrSummaryLimit
+		for cut > 0 && !utf8.RuneStart(line[cut]) {
+			cut--
+		}
+		line = line[:cut]
+	}
+	return strings.TrimSpace(line)
 }
 
 type countingWriter struct{ count int64 }
@@ -212,7 +355,9 @@ func safeMTDName(name string) string {
 func writeSums(root string, manifest Manifest, manifestTemp string) (string, error) {
 	paths := []string{manifest.MTDTextFile, "manifest.json"}
 	for _, partition := range manifest.Partitions {
-		paths = append(paths, partition.File)
+		if partition.NotRead == "" {
+			paths = append(paths, partition.File)
+		}
 	}
 	sort.Strings(paths)
 	var text strings.Builder
